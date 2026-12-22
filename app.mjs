@@ -353,10 +353,16 @@ function renderReception() {
           ${patients.map((patient) => {
             const active = patient.id === selected?.id;
             const existing = findOpenEncounter(patient.id, state.encounters);
-            return `<li style="padding: 0.6rem 0.8rem; border-bottom: 1px solid #f0f0f0; display: flex; align-items: center; justify-content: space-between; font-size: 0.9rem;">
+            const birthDate = patient.birthDate ? new Date(patient.birthDate) : null;
+            const age = birthDate ? Math.floor((Date.now() - birthDate) / (365.25 * 24 * 60 * 60)) : '–';
+            return `<li style="padding: 0.6rem 0.8rem; border-bottom: 1px solid #f0f0f0; display: flex; align-items: center; justify-content: space-between; font-size: 0.9rem; cursor: pointer;" data-patient-id="${patient.id}" tabindex="0">
               <span style="display: flex; align-items: center; gap: 0.5rem;">
                 <span style="width: 28px; height: 28px; background: #e9ecef; color: #495057; font-size: 0.9rem; font-weight: bold; border-radius: 50%; display: flex; align-items: center; justify-content: center;">${escapeHtml(patient.name.charAt(0))}</span>
-                <span><strong>${escapeHtml(patient.name)}</strong></span>
+                <span>
+                  <strong>${escapeHtml(patient.name)}</strong>
+                  <br>
+                  <small style="font-size: 0.7rem; color: #6c757d;">${age} años</small>
+                </span>
               </span>
               ${existing ? `<span style="font-size: 0.75rem; color: #6c757d;">${existing.status === 'triage' ? 'En triaje' : 'En consulta'}</span>` : ''}
             </li>`;
