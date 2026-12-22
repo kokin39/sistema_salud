@@ -206,7 +206,16 @@ function renderShell() {
     .filter((order) => diagnosticActionStatuses.includes(order.status)).length;
   const allowedViews = viewsForRole();
   const visibleNavItems = navItems.filter((item) => allowedViews.includes(item.id));
-  const showCarePath = ['reception', 'triage', 'consultation'].includes(state.page);
+  // Determinar estado actual del flujo
+  const isReceptionPage = state.page === 'reception';
+  const isTriagePage = state.page === 'triage';
+  const isConsultationPage = state.page === 'consultation';
+  // Un paciente tiene flujo completado si hay una atención cerrada
+  const hasClosedEncounter = openByStatus('closed').length > 0;
+  // Lógica de paso actual: reception -> triage -> consultation -> diagnostics -> records
+  const flowStep = isReceptionPage ? 1 : isTriagePage ? 2 : isConsultationPage ? 3 : hasClosedEncounter ? 4 : 1;
+  const canMoveToNext = (flowStep < 5) ? true : false;
+
   root.innerHTML = `
     <div class="app-frame">
       <aside class="sidebar ${state.menuOpen ? 'open' : ''}" id="app-sidebar" aria-label="Navegación principal">
@@ -219,13 +228,25 @@ function renderShell() {
         </a>
         <div class="workspace-label">${state.mode === 'supabase' ? 'Supabase · Desarrollo' : 'Centro de demostración'}</div>
         <nav class="primary-nav" aria-label="Secciones">
-          <p class="nav-group-label">Atención</p>
+          <p class="nav-group-label">Flujo de atención</p>
           ${visibleNavItems.map((item) => {
+            // Determinar clase activa/completada basándose en el step
+            let stepClass = '';
+            let disabled = '';
+            let ariaCurrent = '';
+            if (item.id === 'reception') stepClass = flowStep <= 1 ? 'is-current' : '';
+            if (item.id === 'triage') stepClass = flowStep <= 2 ? 'is-current' : '';
+            if (item.id === 'consultation') stepClass = flowStep <= 3 ? 'is-current' : '';
+            if (hasClosedEncounter && item.id === 'diagnostics') stepClass = 'is-complete';
+            if (item.id === 'records') stepClass = hasClosedEncounter ? 'is-complete' : '';
+            // Deshabilitar si se intenta ir atrás
+            if (flowStep > navItems.findIndex((ni) => ni.id === item.id) + 1) disabled = 'disabled aria-disabled="true"';
+            if (state.page === item.id) ariaCurrent = ' aria-current="page"';
             const count = item.id === 'triage' ? triageCount
               : item.id === 'consultation' ? consultCount
                 : item.id === 'diagnostics' ? diagnosticCount : null;
             const countLabel = item.id === 'diagnostics' ? 'estudios que requieren atención' : 'en espera';
-            return `<button class="nav-item" type="button" data-action="navigate" data-view="${item.id}" aria-current="${state.page === item.id ? 'page' : 'false'}">
+            return `<button class="nav-item ${stepClass}" type="button" data-action="navigate" data-view="${item.id}"${ariaCurrent}${disabled}>
               <span class="nav-mark" aria-hidden="true">${navSymbol(item.id)}</span>
               <span>${item.label}</span>
               ${count === null ? '' : `<span class="nav-count" aria-label="${count} ${countLabel}">${count}</span>`}
@@ -261,15 +282,19 @@ function renderShell() {
               </div>
               ${state.page === 'reception' ? '<button class="button button-primary" type="button" data-action="new-patient">Crear ficha</button>' : ''}
             </div>
-            ${showCarePath ? `<ol class="care-path" aria-label="Flujo de atención">
-              ${['Recepción', 'Triaje', 'Consulta'].map((step, index) => {
-                const active = ['reception', 'triage', 'consultation'].indexOf(state.page) === index;
-                const complete = ['reception', 'triage', 'consultation'].indexOf(state.page) > index;
-                return `<li class="${active ? 'is-current' : ''} ${complete ? 'is-complete' : ''}" ${active ? 'aria-current="step"' : ''}>
-                  <span class="path-dot" aria-hidden="true"></span><span>${step}</span>
-                </li>`;
-              }).join('')}
-            </ol>` : ''}
+            <ol class="care-path" aria-label="Flujo de atención">
+              <li class="${flowStep <= 1 ? 'is-current' : ''} ${flowStep <= 1 ? 'is-complete' : ''}">
+                <span class="path-dot" aria-hidden="true"></span><span>Recepción</span>
+              </li>
+              <li class="${flowStep <= 2 ? 'is-current' : ''} ${flowStep <= 2 ? 'is-complete' : ''}">
+                <span class="path-dot" aria-hidden="true"></span><span>Triaje</span>
+              </li>
+              <li class="${flowStep <= 3 ? 'is-current' : ''} ${flowStep <= 3 ? 'is-complete' : ''}">
+                <span class="path-dot" aria-hidden="true"></span><span>Consulta</span>
+              </li>
+              ${hasClosedEncounter ? `<li class="is-complete"><span class="path-dot" aria-hidden="true"></span><span>Estudios</span></li>` : ''}
+              ${hasClosedEncounter ? `<li class="is-complete"><span class="path-dot" aria-hidden="true"></span><span>Atenciones cerradas</span></li>` : ''}
+            </ol>
             <div class="view-content">${renderPage()}</div>
             ${state.toast ? `<p class="toast-message" role="status">${escapeHtml(state.toast)}</p>` : ''}
             <footer class="app-footer">
