@@ -341,29 +341,32 @@ function renderReception() {
     <div class="work-grid reception-grid">
       <section class="panel patient-search" aria-labelledby="patient-search-title">
         <header class="panel-heading">
-          <div><h2 id="patient-search-title">Buscar paciente</h2><p class="panel-subtitle">Por nombre o DNI ficticio</p></div>
+          <div><h2 id="patient-search-title">Buscar paciente</h2><p class="panel-subtitle">Por nombre o DNI</p></div>
           <span class="small-count">${patients.length} ${patients.length === 1 ? 'ficha' : 'fichas'}</span>
         </header>
-        <form class="search-form" id="search-form">
-          <label class="sr-only" for="patient-query">Nombre o número de documento</label>
-          <input class="text-input" id="patient-query" name="query" type="search" value="${escapeHtml(state.search)}" placeholder="Nombre o documento" autocomplete="off">
-          <button class="button button-secondary" type="submit">Buscar</button>
+        <form class="search-form" id="search-form" style="width: 100%; background: #f8f9fa; padding: 0.75rem; border-radius: 4px; margin-bottom: 1rem;">
+          <input class="text-input" id="patient-query" name="query" type="search" value="${escapeHtml(state.search)}" placeholder="Nombre o documento" autocomplete="off" style="width: 100%; padding: 0.6rem; font-size: 1rem; border: 1px solid #ddd; border-radius: 4px;">
+          <button class="button button-secondary" style="margin-left: 0.5rem; padding: 0 1rem; font-size: 0.9rem;">Buscar</button>
         </form>
-        <p class="list-caption">Registros de demostración</p>
-        <ul class="patient-list">
+        <p class="list-caption" style="font-size: 0.75rem; color: #666; text-align: center; margin: 0.5rem 0 1rem 0;">${patients.length} ${patients.length === 1 ? 'ficha' : 'fichas'} encontradas</p>
+        <ul class="patient-list" style="list-style: none; padding: 0; margin: 0; max-height: 500px; overflow-y: auto; font-size: 0.9rem;">
           ${patients.map((patient) => {
             const active = patient.id === selected?.id;
             const existing = findOpenEncounter(patient.id, state.encounters);
-            return `<li><button class="patient-row ${active ? 'selected' : ''}" type="button" data-action="select-patient" data-patient-id="${patient.id}" aria-pressed="${active}">
-              <span class="patient-initial" aria-hidden="true">${escapeHtml(patient.name.charAt(0))}</span>
-              <span class="patient-row-copy"><strong>${escapeHtml(patient.name)}</strong><small>${state.mode === 'supabase' ? 'Documento' : 'DNI demo'} · ${escapeHtml(patient.document)}</small></span>
-              ${existing ? `<span class="status-text">${existing.status === 'triage' ? 'En triaje' : 'En consulta'}</span>` : '<span class="row-arrow" aria-hidden="true">›</span>'}
-            </button></li>`;
-          }).join('') || `<li class="empty-state"><p>No hay coincidencias para “${escapeHtml(state.search)}”.</p><button class="text-button" type="button" data-action="clear-search">Limpiar búsqueda</button></li>`}
+            return `<li style="padding: 0.6rem 0.8rem; border-bottom: 1px solid #f0f0f0; display: flex; align-items: center; justify-content: space-between; font-size: 0.9rem;">
+              <span style="display: flex; align-items: center; gap: 0.5rem;">
+                <span style="width: 28px; height: 28px; background: #e9ecef; color: #495057; font-size: 0.9rem; font-weight: bold; border-radius: 50%; display: flex; align-items: center; justify-content: center;">${escapeHtml(patient.name.charAt(0))}</span>
+                <span><strong>${escapeHtml(patient.name)}</strong></span>
+              </span>
+              ${existing ? `<span style="font-size: 0.75rem; color: #6c757d;">${existing.status === 'triage' ? 'En triaje' : 'En consulta'}</span>` : ''}
+            </li>`;
+          }).join('') || `<li style="padding: 0.6rem 0; text-align: center; color: #666; font-style: italic; font-size: 0.9rem;">No hay coincidencias para “${escapeHtml(state.search)}”.</li>`}
         </ul>
-        <button class="button button-quiet create-inline" type="button" data-action="new-patient">Crear una ficha nueva</button>
+        <div style="text-align: center;">
+          <button class="button button-primary" style="width: 100%;" data-action="new-patient">Crear una ficha nueva</button>
+        </div>
       </section>
-      <section class="panel patient-detail" aria-labelledby="patient-detail-title">
+    </div>
         ${state.showPatientForm ? renderPatientForm() : selected ? renderPatientProfile(selected, openEncounter) : `
           <div class="empty-state detail-empty"><h2 id="patient-detail-title">Selecciona una ficha</h2><p>El resumen y las visitas previas aparecerán aquí.</p></div>`}
       </section>
