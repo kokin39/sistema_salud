@@ -1,0 +1,134 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  advanceDiagnosticOrder,
+  closeEncounter,
+  createDiagnosticOrder,
+  createDemoState,
+  createEncounter,
+  findOpenEncounter,
+  recordDiagnosticResult,
+  reviewDiagnosticOrder,
+  saveTriage,
+  validateDiagnosticOrder,
+  validateDiagnosticResult,
+  validatePatientForm,
+  validateTriage,
+} from '../domain.mjs';
+
+test('patient registration rejects an existing DNI, including whitespace differences', () => {
+  const { patients } = createDemoState();
+  const errors = validatePatientForm({
+    name: 'Persona Ficticia',
+    document: '0000 0017',
+    birthDate: '1990-01-01',
+  }, patients);
+  assert.match(errors.document, /Ya existe/);
+});
+
+test('triage requires complete measurements and systolic pressure greater than diastolic', () => {
+  const invalid = validateTriage({
+    reason: 'Consulta de ejemplo',
+    temperature: '36.5',
+    systolic: '70',
+    diastolic: '80',
+    pulse: '72',
+    oxygen: '98',
+    weight: '64',
+    height: '',
+  });
+  assert.match(invalid.systolic, /mayor/);
+  assert.ok(invalid.height);
+});
+
+test('an active encounter is reused instead of creating a second visit', () => {
+  const state = createDemoState();
+  const encounter = createEncounter('PAC-DEMO-104', 4, new Date('2026-12-22T12:00:00Z'));
+  state.encounters.push(encounter);
+  assert.equal(findOpenEncounter('PAC-DEMO-104', state.encounters).id, encounter.id);
+});
+
+test('triage enters the consultation queue and a completed consultation closes it', () => {
+  const state = createDemoState();
+  const encounter = createEncounter('PAC-DEMO-104', 4, new Date('2026-12-22T12:00:00Z'));
+  const triaged = saveTriage(encounter, {
+    reason: 'Control ficticio',
+    temperature: '36.5',
+    systolic: '118',
+    diastolic: '76',
+    pulse: '72',
+    oxygen: '98',
+    weight: '64',
+    height: '162',
+  }, new Date('2026-12-22T12:10:00Z'));
+  assert.equal(triaged.status, 'consultation');
+  assert.equal(triaged.triage.systolic, 118);
+  const closed = closeEncounter(triaged, {
+    notes: 'Nota de demostración.',
+    plan: 'Plan ingresado por personal ficticio.',
+  }, new Date('2026-12-22T12:30:00Z'));
+  assert.equal(closed.status, 'closed');
+  assert.match(closed.notes, /demostración/);
+});
+
+test('consultation cannot close without a staff-entered note and plan', () => {
+  const encounter = {
+    ...createEncounter('PAC-DEMO-104', 4),
+    status: 'consultation',
+  };
+  assert.throws(() => closeEncounter(encounter, { notes: '', plan: '' }), /Completa la nota/);
+});
+
+test('laboratory orders move through collection, processing, result, and clinician review', () => {
+  const encounter = {
+    ...createEncounter('PAC-DEMO-104', 4, new Date('2026-12-22T12:00:00Z')),
+    status: 'consultation',
+  };
+  const fields = {
+    studyCode: 'hemogram',
+    indication: 'Solicitud ficticia de prueba.',
+    priority: 'routine',
+  };
+  assert.deepEqual(validateDiagnosticOrder(fields, encounter), {});
+
+  let order = createDiagnosticOrder(encounter, fields, 1, new Date('2026-12-22T12:05:00Z'));
+  assert.equal(order.status, 'ordered');
+  order = advanceDiagnosticOrder(order, 'collected', new Date('2026-12-22T12:10:00Z'));
+  order = advanceDiagnosticOrder(order, 'in_progress', new Date('2026-12-22T12:15:00Z'));
+  assert.throws(() => recordDiagnosticResult(order, { resultSummary: '', resultDetails: '' }), /incompleto/);
+
+  order = recordDiagnosticResult(order, {
+    resultSummary: 'Resultado simulado; sin validez clínica.',
+    resultDetails: 'Datos ficticios para probar la aplicación.',
+  }, new Date('2026-12-22T12:30:00Z'));
+  assert.equal(order.status, 'resulted');
+  order = reviewDiagnosticOrder(order, new Date('2026-12-22T12:40:00Z'));
+  assert.equal(order.status, 'reviewed');
+  assert.equal(order.reviewedAt, '2026-12-22T12:40:00.000Z');
+});
+
+test('imaging orders require scheduling before processing and reject skipped states', () => {
+  const encounter = {
+    ...createEncounter('PAC-DEMO-104', 4),
+    status: 'consultation',
+  };
+  const order = createDiagnosticOrder(encounter, {
+    studyCode: 'chest-xray',
+    indication: 'Solicitud ficticia para radiografía.',
+    priority: 'urgent',
+  }, 2);
+
+  assert.throws(() => advanceDiagnosticOrder(order, 'in_progress'), /estado actual/);
+  assert.equal(advanceDiagnosticOrder(order, 'scheduled').status, 'scheduled');
+  assert.ok(validateDiagnosticOrder({
+    studyCode: 'unknown-study',
+    indication: 'Indicacion ficticia',
+    priority: 'routine',
+  }, encounter).studyCode);
+  assert.ok(validateDiagnosticOrder({
+    studyCode: 'glucose',
+    indication: 'Indicación ficticia',
+    priority: 'routine',
+  }, { ...encounter, status: 'closed' }).encounterId);
+  assert.ok(validateDiagnosticResult({ resultSummary: 'ok'.repeat(130), resultDetails: 'texto' }).resultSummary);
+});
