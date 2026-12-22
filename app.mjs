@@ -255,7 +255,6 @@ function renderShell() {
         </nav>
         <div class="sidebar-bottom">
           <p class="local-label">${state.mode === 'supabase' ? escapeHtml(state.profile?.full_name || 'Personal autorizado') : 'Solo esta pestaña'}</p>
-          <p class="local-copy">${state.mode === 'supabase' ? 'Entorno de desarrollo con acceso por rol.' : 'La demo no guarda cambios al recargar.'}</p>
         </div>
       </aside>
       ${state.menuOpen ? '<button class="sidebar-backdrop" type="button" data-action="close-menu" aria-label="Cerrar navegación"></button>' : ''}
@@ -271,10 +270,6 @@ function renderShell() {
         </header>
         <div class="sheet">
           <main class="canvas" id="main-content">
-            <div class="demo-notice" role="note">
-              <span class="notice-dot" aria-hidden="true"></span>
-              <p><strong>${state.mode === 'supabase' ? 'Supabase de desarrollo.' : 'Demostración local.'}</strong> Usa únicamente datos ficticios; no ingreses información real de pacientes.</p>
-            </div>
             <div class="title-row">
               <div>
                 <h1 tabindex="-1">${title}</h1>
@@ -298,7 +293,7 @@ function renderShell() {
             <div class="view-content">${renderPage()}</div>
             ${state.toast ? `<p class="toast-message" role="status">${escapeHtml(state.toast)}</p>` : ''}
             <footer class="app-footer">
-              <p>${state.mode === 'supabase' ? 'Entorno de desarrollo; no usar para atención clínica real.' : 'Demo educativa. Sin autenticación, permisos, auditoría ni almacenamiento seguro.'}</p>
+              <p>Sistema de atención ambulatoria</p>
               <a href="./README.md" target="_blank" rel="noreferrer">Alcance y preparación para producción</a>
             </footer>
           </main>
@@ -344,10 +339,15 @@ function renderReception() {
           <div><h2 id="patient-search-title">Buscar paciente</h2><p class="panel-subtitle">Por nombre o DNI</p></div>
           <span class="small-count">${patients.length} ${patients.length === 1 ? 'ficha' : 'fichas'}</span>
         </header>
-        <form class="search-form" id="search-form" style="width: 100%; background: #f8f9fa; padding: 0.75rem; border-radius: 4px; margin-bottom: 1rem;">
-          <input class="text-input" id="patient-query" name="query" type="search" value="${escapeHtml(state.search)}" placeholder="Nombre o documento" autocomplete="off" style="width: 100%; padding: 0.6rem; font-size: 1rem; border: 1px solid #ddd; border-radius: 4px;">
-          <button class="button button-secondary" style="margin-left: 0.5rem; padding: 0 1rem; font-size: 0.9rem;">Buscar</button>
-        </form>
+        <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 1rem;">
+          <form class="search-form" style="width: 48%; background: #f8f9fa; padding: 0.5rem; border-radius: 4px;">
+            <input class="text-input" id="patient-query" name="query" type="search" value="${escapeHtml(state.search)}" placeholder="Nombre o documento" autocomplete="off" style="width: 100%; padding: 0.4rem; font-size: 0.85rem; border: 1px solid #ddd; border-radius: 4px;">
+            <button class="button button-secondary" style="padding: 0 0.5rem; font-size: 0.75rem; margin-left: 0.3rem;">Buscar</button>
+          </form>
+          <button class="button button-outline" style="padding: 0.4rem 0.8rem; font-size: 0.8rem; white-space: nowrap;" data-action="view-history" aria-label="Ver historial de atenciones">
+            Historial <span style="font-size: 0.7rem;">(${openByStatus('closed').length})</span>
+          </button>
+        </div>
         <p class="list-caption" style="font-size: 0.75rem; color: #666; text-align: center; margin: 0.5rem 0 1rem 0;">${patients.length} ${patients.length === 1 ? 'ficha' : 'fichas'} encontradas</p>
         <ul class="patient-list" style="list-style: none; padding: 0; margin: 0; max-height: 500px; overflow-y: auto; font-size: 0.9rem;">
           ${patients.map((patient) => {
@@ -1242,6 +1242,11 @@ root.addEventListener('click', async (event) => {
     state.selectedPatientId = button.dataset.patientId;
     state.showPatientForm = false;
     navigate('reception');
+  }
+  if (action === 'view-history') {
+    const closed = openByStatus('closed');
+    state.toast = `Mostrando ${closed.length} ${closed.length === 1 ? 'visita' : 'visitas'} cerradas`;
+    renderShell();
   }
 });
 
