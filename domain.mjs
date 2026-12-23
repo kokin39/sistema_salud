@@ -197,8 +197,40 @@ export function createDemoState() {
   };
 }
 
+export const JOB_TITLES = [
+  'Doctor / Médico',
+  'Enfermera / Enfermero',
+  'Técnico/a de estudios',
+  'Farmacéutico/a',
+  'Recepción',
+  'Triaje',
+  'Administración',
+  'Otro',
+];
+
 export function normalizeDocument(value) {
   return String(value ?? '').replace(/\s+/g, '').toUpperCase();
+}
+
+export function validateProfileForm(fields) {
+  const errors = {};
+  const firstName = String(fields.firstName ?? '').trim();
+  const lastName = String(fields.lastName ?? '').trim();
+  const job = String(fields.job ?? '').trim();
+  const jobOther = String(fields.jobOther ?? '').trim();
+
+  if (firstName.length < 2) errors.firstName = 'Ingresa tus nombres.';
+  if (lastName.length < 2) errors.lastName = 'Ingresa tus apellidos.';
+  if (!job) errors.job = 'Selecciona tu cargo.';
+  else if (!JOB_TITLES.includes(job)) errors.job = 'Selecciona un cargo de la lista.';
+  else if (job === 'Otro' && jobOther.length < 3) errors.jobOther = 'Escribe el nombre de tu cargo.';
+
+  return errors;
+}
+
+export function resolveJobTitle(fields) {
+  const job = String(fields.job ?? '').trim();
+  return job === 'Otro' ? String(fields.jobOther ?? '').trim() : job;
 }
 
 export function validatePatientForm(fields, patients) {

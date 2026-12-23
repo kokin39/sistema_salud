@@ -14,6 +14,8 @@ import {
   validateDiagnosticResult,
   validatePatientForm,
   validateTriage,
+  validateProfileForm,
+  resolveJobTitle,
 } from '../domain.mjs';
 
 test('patient registration rejects an existing DNI, including whitespace differences', () => {
@@ -131,4 +133,28 @@ test('imaging orders require scheduling before processing and reject skipped sta
     priority: 'routine',
   }, { ...encounter, status: 'closed' }).encounterId);
   assert.ok(validateDiagnosticResult({ resultSummary: 'ok'.repeat(130), resultDetails: 'texto' }).resultSummary);
+});
+
+test('profile form requires names and a cargo', () => {
+  const errors = validateProfileForm({ firstName: '', lastName: ' ', job: '' });
+  assert.deepEqual(Object.keys(errors), ['firstName', 'lastName', 'job']);
+  assert.equal(errors.firstName, 'Ingresa tus nombres.');
+  assert.equal(errors.job, 'Selecciona tu cargo.');
+});
+
+test('profile form accepts listed cargos and trims free-text cargo', () => {
+  assert.deepEqual(
+    validateProfileForm({ firstName: '  Alexander ', lastName: 'Camilo Aguilar Sanchez', job: 'Doctor / Médico' }),
+    {},
+  );
+  assert.deepEqual(
+    validateProfileForm({ firstName: 'Ana', lastName: 'Pérez', job: 'Otro', jobOther: 'Investigación' }),
+    {},
+  );
+  assert.deepEqual(
+    validateProfileForm({ firstName: 'Ana', lastName: 'Pérez', job: 'Otro', jobOther: '  ' }),
+    { jobOther: 'Escribe el nombre de tu cargo.' },
+  );
+  assert.equal(resolveJobTitle({ job: 'Otro', jobOther: '  Investigación  ' }), 'Investigación');
+  assert.equal(resolveJobTitle({ job: 'Enfermera / Enfermero', jobOther: 'ignorado' }), 'Enfermera / Enfermero');
 });

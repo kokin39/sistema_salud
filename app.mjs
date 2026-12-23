@@ -19,7 +19,10 @@ import {
   validateDiagnosticResult,
   validatePatientForm,
   validatePrescription,
+  validateProfileForm,
   validateTriage,
+  JOB_TITLES,
+  resolveJobTitle,
 } from './domain.mjs';
 import { aiAssist, aiEnabled } from './ai-client.mjs';
 import {
@@ -46,6 +49,7 @@ const state = {
 if (supabase) {
   supabase.auth.onAuthStateChange((event, session) => {
     if (event === 'TOKEN_REFRESHED' && session) state.session = session;
+    if (event === 'USER_UPDATED' && session) state.session = session;
     if (event === 'SIGNED_OUT') {
       state.session = null;
       state.profile = null;
@@ -136,6 +140,24 @@ function closedForPatient(patientId) {
     .sort((a, b) => new Date(b.closedAt) - new Date(a.closedAt));
 }
 
+function userMeta() {
+  return state.session?.user?.user_metadata ?? {};
+}
+
+function profileDisplayName() {
+  const meta = userMeta();
+  const composed = [meta.first_name, meta.last_name]
+    .map((value) => String(value ?? '').trim())
+    .filter(Boolean)
+    .join(' ');
+  return composed || state.profile?.full_name || 'Personal autorizado';
+}
+
+function profileInitials() {
+  const words = profileDisplayName().split(/\s+/).filter(Boolean);
+  return words.slice(0, 2).map((word) => word[0]).join('').toUpperCase() || 'U';
+}
+
 function pageTitle() {
   if (state.page === 'consultation' && state.showClinicalHistory) {
     return ['Historia clínica', 'Revisa las mediciones, notas, planes y estudios registrados en visitas anteriores.'];
@@ -150,18 +172,22 @@ function pageTitle() {
     diagnostics: ['Estudios', 'Sigue las solicitudes de laboratorio e imágenes hasta su revisión.'],
     medicinas: ['Medicinas', 'Consulta las medicinas prescritas por el personal médico.'],
     records: ['Atenciones cerradas', state.mode === 'supabase' ? 'Consulta los encuentros completados.' : 'Consulta los encuentros completados en esta sesión de demostración.'],
+    profile: ['Tu perfil', 'Actualiza tus nombres, apellidos y cargo. Se muestran en la barra lateral.'],
   }[state.page];
 }
 
 function viewsForRole() {
-  if (state.mode !== 'supabase') return navItems.map((item) => item.id);
-  return {
-    reception: ['reception'],
-    triage: ['triage'],
-    doctor: ['consultation', 'diagnostics', 'medicinas', 'records'],
-    diagnostics: ['diagnostics'],
-    admin: navItems.map((item) => item.id),
-  }[state.profile?.app_role] ?? [];
+  const views = state.mode !== 'supabase'
+    ? navItems.map((item) => item.id)
+    : {
+      reception: ['reception'],
+      triage: ['triage'],
+      doctor: ['consultation', 'diagnostics', 'medicinas', 'records'],
+      diagnostics: ['diagnostics'],
+      admin: navItems.map((item) => item.id),
+    }[state.profile?.app_role] ?? [];
+  // El perfil es accesible para cualquier rol autenticado.
+  return views.includes('profile') ? views : [...views, 'profile'];
 }
 
 function defaultViewForRole() {
@@ -185,7 +211,6 @@ function renderStartupPage(title, message, action = '') {
         <h1 id="startup-title">${escapeHtml(title)}</h1>
         <p>${escapeHtml(message)}</p>
         ${action}
-        <p class="auth-safety-note">Entorno de desarrollo con información ficticia. No apto para atención clínica real.</p>
       </section>
     </main>`;
 }
@@ -193,24 +218,31 @@ function renderStartupPage(title, message, action = '') {
 function renderLogin() {
   root.innerHTML = `
     <main class="auth-page">
-      <section class="panel auth-panel" aria-labelledby="login-title">
-        <div class="demo-notice" role="note"><span class="notice-dot" aria-hidden="true"></span><p><strong>Supabase configurado.</strong> Inicia sesión con una cuenta invitada; no hay registro público.</p></div>
-        <h1 id="login-title">Ingresar al sistema</h1>
-        <p class="page-description">Usa la cuenta de personal que te haya invitado el administrador.</p>
-        <form class="stack-form auth-form" id="login-form">
-          <div class="field">
-            <label for="login-email">Correo</label>
-            <input class="text-input" id="login-email" name="email" type="email" autocomplete="username" required>
-          </div>
-          <div class="field">
-            <label for="login-password">Contraseña</label>
-            <input class="text-input" id="login-password" name="password" type="password" autocomplete="current-password" required>
-          </div>
-          <p class="form-message" role="alert">${escapeHtml(state.loginError)}</p>
-          <button class="button button-primary" type="submit">Iniciar sesión</button>
-        </form>
-        <p class="auth-safety-note">No ingreses datos reales de pacientes en esta versión de desarrollo.</p>
-      </section>
+      <div class="auth-shell">
+        <span class="brand auth-brand">
+          <svg class="brand-mark" viewBox="0 0 32 32" aria-hidden="true">
+            <path d="M5 16h7l3-8 5 16 3-8h4" />
+            <path d="M16 3.5a12.5 12.5 0 1 0 12.5 12.5" />
+          </svg>
+          <span><strong id="auth-product-name">Sistema Salud</strong><small>Atención ambulatoria</small></span>
+        </span>
+        <section class="panel auth-panel" aria-labelledby="login-title">
+          <h1 id="login-title">Ingresar al sistema</h1>
+          <p class="page-description">Usa la cuenta de personal que te haya invitado el administrador.</p>
+          <form class="stack-form auth-form" id="login-form">
+            <div class="field">
+              <label for="login-email">Correo</label>
+              <input class="text-input" id="login-email" name="email" type="email" autocomplete="username" required>
+            </div>
+            <div class="field">
+              <label for="login-password">Contraseña</label>
+              <input class="text-input" id="login-password" name="password" type="password" autocomplete="current-password" required>
+            </div>
+            <p class="form-message" role="alert">${escapeHtml(state.loginError)}</p>
+            <button class="button button-primary" type="submit">Iniciar sesión</button>
+          </form>
+        </section>
+      </div>
     </main>`;
 }
 
@@ -430,7 +462,6 @@ function renderShell() {
           </svg>
           <span><strong>Sistema Salud</strong><small>Atención ambulatoria</small></span>
         </a>
-        <div class="workspace-label">${state.mode === 'supabase' ? 'Supabase · Desarrollo' : 'Centro de demostración'}</div>
         <nav class="primary-nav" aria-label="Secciones">
           <p class="nav-group-label">Flujo de atención</p>
           ${visibleNavItems.map((item) => {
@@ -444,7 +475,10 @@ function renderShell() {
             if (hasClosedEncounter && item.id === 'diagnostics') stepClass = 'is-complete';
             if (item.id === 'records') stepClass = hasClosedEncounter ? 'is-complete' : '';
             // Deshabilitar si se intenta ir atrás
-            if (flowStep > navItems.findIndex((ni) => ni.id === item.id) + 1) disabled = 'disabled aria-disabled="true"';
+            // Navegación siempre enable - el flow step solo es para display visual
+// Comentar temporalmente el disabled para permitir navegación libre en demo
+// if (flowStep > navItems.findIndex((ni) => ni.id === item.id) + 1) disabled = 'disabled aria-disabled="true"';
+disabled = '';
             if (state.page === item.id) ariaCurrent = ' aria-current="page"';
             const count = item.id === 'triage' ? triageCount
               : item.id === 'consultation' ? consultCount
@@ -460,7 +494,16 @@ function renderShell() {
           }).join('')}
         </nav>
         <div class="sidebar-bottom">
-          <p class="local-label">${state.mode === 'supabase' ? escapeHtml(state.profile?.full_name || 'Personal autorizado') : 'Solo esta pestaña'}</p>
+          ${state.mode === 'supabase'
+    ? `<button class="profile-chip" type="button" data-action="navigate" data-view="profile"${state.page === 'profile' ? ' aria-current="page"' : ''}>
+              <span class="profile-avatar" aria-hidden="true">${escapeHtml(profileInitials())}</span>
+              <span class="profile-chip-text">
+                <span class="profile-chip-name">${escapeHtml(profileDisplayName())}</span>
+                <span class="profile-chip-meta">${escapeHtml(String(userMeta().job_title ?? '').trim() || state.profile?.app_role || '')}</span>
+              </span>
+              <svg class="profile-chip-arrow" viewBox="0 0 16 16" aria-hidden="true"><path d="M6 3.5 10.5 8 6 12.5"/></svg>
+            </button>`
+    : '<p class="local-label">Solo esta pestaña</p>'}
         </div>
       </aside>
       ${state.menuOpen ? '<button class="sidebar-backdrop" type="button" data-action="close-menu" aria-label="Cerrar navegación"></button>' : ''}
@@ -500,7 +543,6 @@ function renderShell() {
             ${state.toast ? `<p class="toast-message" role="status">${escapeHtml(state.toast)}</p>` : ''}
             <footer class="app-footer">
               <p>Sistema de atención ambulatoria</p>
-              <a href="./README.md" target="_blank" rel="noreferrer">Alcance y preparación para producción</a>
             </footer>
           </main>
         </div>
@@ -527,6 +569,7 @@ function navSymbol(id) {
 function renderPage() {
   if (state.page === 'reception') return renderReception();
   if (state.page === 'triage') return renderTriage();
+  if (state.page === 'profile') return renderProfile();
   if (state.page === 'consultation') {
     if (state.showClinicalHistory) return renderClinicalHistoryScreen();
     if (state.showStudyResults) return renderStudyResultsScreen();
@@ -535,6 +578,76 @@ function renderPage() {
   if (state.page === 'diagnostics') return renderDiagnostics();
   if (state.page === 'medicinas') return renderMedications();
   return renderRecords();
+}
+
+function renderProfile() {
+  const meta = userMeta();
+  const firstName = String(meta.first_name ?? '');
+  const lastName = String(meta.last_name ?? '');
+  const jobTitle = String(meta.job_title ?? '').trim();
+  const knownJob = JOB_TITLES.includes(jobTitle);
+  const roleLabel = {
+    pending: 'Pendiente de autorización',
+    reception: 'Recepción',
+    triage: 'Triaje',
+    doctor: 'Consulta',
+    diagnostics: 'Estudios',
+    admin: 'Administración',
+  }[state.profile?.app_role] ?? state.profile?.app_role ?? '—';
+
+  return `
+    <div class="profile-layout">
+      <section class="panel" aria-labelledby="profile-form-title">
+        <div class="detail-heading">
+          <div><p class="eyebrow-text">Cuenta personal</p><h2 id="profile-form-title">Mis datos</h2></div>
+          <span class="profile-avatar profile-avatar-lg" aria-hidden="true">${escapeHtml(profileInitials())}</span>
+        </div>
+        <dl class="patient-facts">
+          <div><dt>Correo</dt><dd>${escapeHtml(state.session?.user?.email ?? '—')}</dd></div>
+          <div><dt>Rol en el sistema</dt><dd>${escapeHtml(roleLabel)}</dd></div>
+        </dl>
+        <form class="stack-form" id="profile-form" novalidate>
+          <div class="field-grid">
+            <div class="field">
+              <label for="profile-first-name">Nombres</label>
+              <input class="text-input" id="profile-first-name" name="firstName" autocomplete="given-name" value="${escapeHtml(firstName)}" required aria-describedby="profile-first-name-error">
+              <span class="field-error" id="profile-first-name-error" data-error-for="firstName"></span>
+            </div>
+            <div class="field">
+              <label for="profile-last-name">Apellidos</label>
+              <input class="text-input" id="profile-last-name" name="lastName" autocomplete="family-name" value="${escapeHtml(lastName)}" required aria-describedby="profile-last-name-error">
+              <span class="field-error" id="profile-last-name-error" data-error-for="lastName"></span>
+            </div>
+          </div>
+          <div class="field">
+            <label for="profile-job">Cargo</label>
+            <select class="text-input" id="profile-job" name="job" data-profile-job required aria-describedby="profile-job-hint profile-job-error">
+              <option value="">Selecciona un cargo</option>
+              ${JOB_TITLES.map((title) => `<option value="${escapeHtml(title)}"${title === jobTitle || (jobTitle && !knownJob && title === 'Otro') ? ' selected' : ''}>${escapeHtml(title)}</option>`).join('')}
+            </select>
+            <span class="field-hint" id="profile-job-hint">Describe tu función asistencial; tus permisos los define el rol que asignó el administrador.</span>
+            <span class="field-error" id="profile-job-error" data-error-for="job"></span>
+          </div>
+          <div class="field" id="profile-job-other-field"${knownJob || !jobTitle ? ' hidden' : ''}>
+            <label for="profile-job-other">Especifica tu cargo</label>
+            <input class="text-input" id="profile-job-other" name="jobOther" value="${escapeHtml(knownJob ? '' : jobTitle)}" aria-describedby="profile-job-other-error">
+            <span class="field-error" id="profile-job-other-error" data-error-for="jobOther"></span>
+          </div>
+          <p class="form-message" id="profile-form-message" role="alert"></p>
+          <div class="form-actions"><button class="button button-primary" type="submit">Guardar cambios</button></div>
+        </form>
+      </section>
+      <aside class="panel profile-preview" aria-label="Vista previa en la barra lateral">
+        <p class="eyebrow-text">Así te ven en el menú</p>
+        <div class="profile-chip profile-chip-preview" aria-hidden="true">
+          <span class="profile-avatar">${escapeHtml(profileInitials())}</span>
+          <span class="profile-chip-text">
+            <span class="profile-chip-name">${escapeHtml(profileDisplayName())}</span>
+            <span class="profile-chip-meta">${escapeHtml(jobTitle || roleLabel)}</span>
+          </span>
+        </div>
+      </aside>
+    </div>`;
 }
 
 function renderReception() {
@@ -1616,7 +1729,9 @@ function navigate(view, { preserveToast = false } = {}) {
     }
   }
   renderShell();
-  document.querySelector('h1')?.focus({ preventScroll: true });
+  // Ensure the page header reflects the new view
+  const titleElement = document.querySelector('h1');
+  if (titleElement) titleElement.focus({ preventScroll: true });
 }
 
 async function startEncounter(patientId) {
@@ -1674,7 +1789,27 @@ root.addEventListener('click', async (event) => {
   if (!button) return;
   const { action } = button.dataset;
 
-  if (action === 'navigate') navigate(button.dataset.view);
+  if (action === 'navigate') {
+    const view = button.dataset.view;
+    if (!view) {
+      state.toast = 'No se pudo determinar la sección destino.';
+      renderShell();
+      return;
+    }
+    // Probar navegación y mostrar retroalimentación
+    try {
+      navigate(view);
+      // Confirmar navegación con mensaje toast
+      if (state.page === view && !state.toast) {
+        state.toast = `Navegando a ${view}...`;
+        renderShell();
+      }
+    } catch (error) {
+      state.toast = 'Error al navegar a la sección.';
+      renderShell();
+      console.error('Navigation error:', error);
+    }
+  }
   if (action === 'sign-out') await signOut();
   if (action === 'retry-load' && state.session) await activateSession(state.session);
   if (action === 'toggle-menu') {
@@ -2008,6 +2143,31 @@ root.addEventListener('submit', async (event) => {
     return;
   }
 
+  if (form.id === 'profile-form') {
+    const fields = Object.fromEntries(new FormData(form));
+    const errors = validateProfileForm(fields);
+    if (!showFormErrors(form, errors, 'profile-form-message')) return;
+    const submitButton = form.querySelector('[type="submit"]');
+    submitButton.disabled = true;
+    try {
+      const { data, error } = await supabase.auth.updateUser({
+        data: {
+          first_name: String(fields.firstName).trim(),
+          last_name: String(fields.lastName).trim(),
+          job_title: resolveJobTitle(fields),
+        },
+      });
+      if (error) throw error;
+      if (data?.user && state.session) state.session.user.user_metadata = data.user.user_metadata;
+      state.toast = 'Perfil actualizado.';
+      renderShell();
+    } catch (error) {
+      showActionError(form, error);
+      if (submitButton.isConnected) submitButton.disabled = false;
+    }
+    return;
+  }
+
   if (form.id === 'patient-form') {
     const fields = Object.fromEntries(new FormData(form));
     const errors = validatePatientForm(fields, state.patients);
@@ -2177,6 +2337,11 @@ root.addEventListener('input', (event) => {
 });
 
 root.addEventListener('change', async (event) => {
+  if (event.target.matches('[data-profile-job]')) {
+    const otherField = document.querySelector('#profile-job-other-field');
+    if (otherField) otherField.hidden = event.target.value !== 'Otro';
+    return;
+  }
   if (event.target.id !== 'diagnostic-result-image') return;
   const file = event.target.files?.[0];
   const message = document.querySelector('#diagnostic-result-image-message');
