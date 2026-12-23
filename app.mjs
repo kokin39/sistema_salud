@@ -1,6 +1,8 @@
 import {
   advanceDiagnosticOrder,
+  cancelPrescription,
   createDiagnosticOrder,
+  createPrescription,
   closeEncounter,
   createDemoState,
   createEncounter,
@@ -16,6 +18,7 @@ import {
   validateDiagnosticOrder,
   validateDiagnosticResult,
   validatePatientForm,
+  validatePrescription,
   validateTriage,
 } from './domain.mjs';
 import {
@@ -45,6 +48,11 @@ if (supabase) {
       state.profile = null;
       state.patients = [];
       state.encounters = [];
+      state.selectedPatientId = null;
+      state.search = '';
+      state.showPatientForm = false;
+      state.showClinicalHistory = false;
+      state.showStudyResults = false;
       state.authLoading = false;
       state.dataLoading = false;
       state.connectionError = '';
@@ -57,12 +65,48 @@ const navItems = [
   { id: 'triage', label: 'Triaje' },
   { id: 'consultation', label: 'Consulta' },
   { id: 'diagnostics', label: 'Estudios' },
+  { id: 'medicinas', label: 'Medicinas' },
   { id: 'records', label: 'Atenciones cerradas' },
 ];
 
 const escapeHtml = (value) => String(value ?? '').replace(/[&<>"']/g, (char) => ({
   '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
 })[char]);
+
+function patientAge(birthDate) {
+  if (!birthDate) return '—';
+  const birth = new Date(`${birthDate}T12:00:00`);
+  if (Number.isNaN(birth.getTime())) return '—';
+  const years = Math.floor((Date.now() - birth.getTime()) / (365.25 * 24 * 60 * 60 * 1000));
+  return `${years} años`;
+}
+
+function compressImageFile(file) {
+  return new Promise((resolve, reject) => {
+    if (!file || !String(file.type).startsWith('image/')) {
+      reject(new Error('Selecciona un archivo de imagen (foto o escaneo).'));
+      return;
+    }
+    const reader = new FileReader();
+    reader.onerror = () => reject(new Error('No se pudo leer la imagen seleccionada.'));
+    reader.onload = () => {
+      const image = new Image();
+      image.onerror = () => reject(new Error('La imagen seleccionada no se pudo procesar.'));
+      image.onload = () => {
+        const maxSide = 1600;
+        const scale = Math.min(1, maxSide / Math.max(image.width, image.height));
+        const canvas = document.createElement('canvas');
+        canvas.width = Math.max(1, Math.round(image.width * scale));
+        canvas.height = Math.max(1, Math.round(image.height * scale));
+        const context = canvas.getContext('2d');
+        context.drawImage(image, 0, 0, canvas.width, canvas.height);
+        resolve(canvas.toDataURL('image/jpeg', 0.75));
+      };
+      image.src = String(reader.result);
+    };
+    reader.readAsDataURL(file);
+  });
+}
 
 function formatDate(value, options = { day: 'numeric', month: 'short', year: 'numeric' }) {
   if (!value) return '—';
@@ -90,11 +134,18 @@ function closedForPatient(patientId) {
 }
 
 function pageTitle() {
+  if (state.page === 'consultation' && state.showClinicalHistory) {
+    return ['Historia clínica', 'Revisa las mediciones, notas, planes y estudios registrados en visitas anteriores.'];
+  }
+  if (state.page === 'consultation' && state.showStudyResults) {
+    return ['Resultados de estudios', 'Consulta los resultados e informes de laboratorio e imágenes del paciente.'];
+  }
   return {
     reception: ['Recepción', state.mode === 'supabase' ? 'Busca una ficha y registra una llegada.' : 'Busca una ficha, revisa antecedentes y registra una llegada.'],
     triage: ['Triaje', 'Registra el motivo de consulta y las mediciones de ingreso.'],
     consultation: ['Consulta', 'Revisa la ficha, el triaje y documenta la atención.'],
     diagnostics: ['Estudios', 'Sigue las solicitudes de laboratorio e imágenes hasta su revisión.'],
+    medicinas: ['Medicinas', 'Consulta las medicinas prescritas por el personal médico.'],
     records: ['Atenciones cerradas', state.mode === 'supabase' ? 'Consulta los encuentros completados.' : 'Consulta los encuentros completados en esta sesión de demostración.'],
   }[state.page];
 }
@@ -104,7 +155,7 @@ function viewsForRole() {
   return {
     reception: ['reception'],
     triage: ['triage'],
-    doctor: ['consultation', 'diagnostics', 'records'],
+    doctor: ['consultation', 'diagnostics', 'medicinas', 'records'],
     diagnostics: ['diagnostics'],
     admin: navItems.map((item) => item.id),
   }[state.profile?.app_role] ?? [];
@@ -204,6 +255,7 @@ function renderShell() {
       : ['ordered', 'collected', 'scheduled', 'in_progress', 'resulted'];
   const diagnosticCount = state.diagnosticOrders
     .filter((order) => diagnosticActionStatuses.includes(order.status)).length;
+  const activePrescriptionCount = state.prescriptions.filter((item) => item.status === 'active').length;
   const allowedViews = viewsForRole();
   const visibleNavItems = navItems.filter((item) => allowedViews.includes(item.id));
   // Determinar estado actual del flujo
@@ -244,8 +296,10 @@ function renderShell() {
             if (state.page === item.id) ariaCurrent = ' aria-current="page"';
             const count = item.id === 'triage' ? triageCount
               : item.id === 'consultation' ? consultCount
-                : item.id === 'diagnostics' ? diagnosticCount : null;
-            const countLabel = item.id === 'diagnostics' ? 'estudios que requieren atención' : 'en espera';
+                : item.id === 'diagnostics' ? diagnosticCount
+                  : item.id === 'medicinas' ? activePrescriptionCount : null;
+            const countLabel = item.id === 'diagnostics' ? 'estudios que requieren atención'
+              : item.id === 'medicinas' ? 'prescripciones activas' : 'en espera';
             return `<button class="nav-item ${stepClass}" type="button" data-action="navigate" data-view="${item.id}"${ariaCurrent}${disabled}>
               <span class="nav-mark" aria-hidden="true">${navSymbol(item.id)}</span>
               <span>${item.label}</span>
@@ -313,6 +367,7 @@ function navSymbol(id) {
     consultation: '<path d="M4 4.5h12v9H9l-4 3v-3H4z"/><path d="M7 8h6M7 10.5h4"/>',
     records: '<path d="M5 3.5h10v13H5zM8 7h4M8 10h4M8 13h3"/>',
     diagnostics: '<path d="M6 3.5v4l3 3v5.5a2 2 0 0 0 2 2h3a2 2 0 0 0 2-2v-5.5l-3-3v-4"/><path d="M6 3.5h7M9 13h6"/>',
+    medicinas: '<path d="M6.5 4.5a3.5 3.5 0 0 1 5 0l4 4a3.5 3.5 0 0 1-5 5l-4-4a3.5 3.5 0 0 1 0-5z"/><path d="M8.5 6.5l5 5"/>',
   };
   return `<svg viewBox="0 0 20 20" aria-hidden="true">${shapes[id]}</svg>`;
 }
@@ -320,16 +375,23 @@ function navSymbol(id) {
 function renderPage() {
   if (state.page === 'reception') return renderReception();
   if (state.page === 'triage') return renderTriage();
-  if (state.page === 'consultation') return renderConsultation();
+  if (state.page === 'consultation') {
+    if (state.showClinicalHistory) return renderClinicalHistoryScreen();
+    if (state.showStudyResults) return renderStudyResultsScreen();
+    return renderConsultation();
+  }
   if (state.page === 'diagnostics') return renderDiagnostics();
+  if (state.page === 'medicinas') return renderMedications();
   return renderRecords();
 }
 
 function renderReception() {
   const query = state.search.trim().toLocaleLowerCase('es');
-  const patients = state.patients.filter((patient) =>
-    `${patient.name} ${patient.document}`.toLocaleLowerCase('es').includes(query),
-  );
+  const patients = query
+    ? state.patients.filter((patient) =>
+      `${patient.name} ${patient.document}`.toLocaleLowerCase('es').includes(query),
+    )
+    : [];
   const selected = state.patients.find((patient) => patient.id === state.selectedPatientId);
   const openEncounter = selected && findOpenEncounter(selected.id, state.encounters);
   return `
@@ -337,25 +399,19 @@ function renderReception() {
       <section class="panel patient-search" aria-labelledby="patient-search-title">
         <header class="panel-heading">
           <div><h2 id="patient-search-title">Buscar paciente</h2><p class="panel-subtitle">Por nombre o DNI</p></div>
-          <span class="small-count">${patients.length} ${patients.length === 1 ? 'ficha' : 'fichas'}</span>
+          ${query ? `<span class="small-count">${patients.length} ${patients.length === 1 ? 'ficha' : 'fichas'}</span>` : ''}
         </header>
-        <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 1rem;">
-          <form class="search-form" style="width: 48%; background: #f8f9fa; padding: 0.5rem; border-radius: 4px;">
-            <input class="text-input" id="patient-query" name="query" type="search" value="${escapeHtml(state.search)}" placeholder="Nombre o documento" autocomplete="off" style="width: 100%; padding: 0.4rem; font-size: 0.85rem; border: 1px solid #ddd; border-radius: 4px;">
-            <button class="button button-secondary" style="padding: 0 0.5rem; font-size: 0.75rem; margin-left: 0.3rem;">Buscar</button>
-          </form>
-          <button class="button button-outline" style="padding: 0.4rem 0.8rem; font-size: 0.8rem; white-space: nowrap;" data-action="view-history" aria-label="Ver historial de atenciones">
-            Historial <span style="font-size: 0.7rem;">(${openByStatus('closed').length})</span>
-          </button>
-        </div>
-        <p class="list-caption" style="font-size: 0.75rem; color: #666; text-align: center; margin: 0.5rem 0 1rem 0;">${patients.length} ${patients.length === 1 ? 'ficha' : 'fichas'} encontradas</p>
+        <form class="search-form reception-search" id="search-form">
+          <input class="text-input" id="patient-query" name="query" type="search" value="${escapeHtml(state.search)}" placeholder="Escribe un nombre o DNI" autocomplete="off" aria-label="Buscar por nombre o documento">
+        </form>
+        <p class="list-caption search-caption">${query ? `${patients.length} ${patients.length === 1 ? 'ficha encontrada' : 'fichas encontradas'}` : 'Escribe un nombre o DNI para buscar entre las fichas registradas.'}</p>
         <ul class="patient-list" style="list-style: none; padding: 0; margin: 0; max-height: 500px; overflow-y: auto; font-size: 0.9rem;">
-          ${patients.map((patient) => {
-            const active = patient.id === selected?.id;
-            const existing = findOpenEncounter(patient.id, state.encounters);
-            const birthDate = patient.birthDate ? new Date(patient.birthDate) : null;
-            const age = birthDate ? Math.floor((Date.now() - birthDate) / (365.25 * 24 * 60 * 60)) : '–';
-            return `<li style="padding: 0.6rem 0.8rem; border-bottom: 1px solid #f0f0f0; display: flex; align-items: center; justify-content: space-between; font-size: 0.9rem; cursor: pointer;" data-patient-id="${patient.id}" tabindex="0">
+          ${query ? patients.map((patient) => {
+    const active = patient.id === selected?.id;
+    const existing = findOpenEncounter(patient.id, state.encounters);
+    const birthDate = patient.birthDate ? new Date(patient.birthDate) : null;
+    const age = birthDate ? Math.floor((Date.now() - birthDate) / (365.25 * 24 * 60 * 60)) : '–';
+    return `<li class="${active ? 'selected' : ''}" style="padding: 0.6rem 0.8rem; border-bottom: 1px solid #f0f0f0; display: flex; align-items: center; justify-content: space-between; font-size: 0.9rem; cursor: pointer;" data-action="select-patient" data-patient-id="${patient.id}" tabindex="0">
               <span style="display: flex; align-items: center; gap: 0.5rem;">
                 <span style="width: 28px; height: 28px; background: #e9ecef; color: #495057; font-size: 0.9rem; font-weight: bold; border-radius: 50%; display: flex; align-items: center; justify-content: center;">${escapeHtml(patient.name.charAt(0))}</span>
                 <span>
@@ -366,16 +422,18 @@ function renderReception() {
               </span>
               ${existing ? `<span style="font-size: 0.75rem; color: #6c757d;">${existing.status === 'triage' ? 'En triaje' : 'En consulta'}</span>` : ''}
             </li>`;
-          }).join('') || `<li style="padding: 0.6rem 0; text-align: center; color: #666; font-style: italic; font-size: 0.9rem;">No hay coincidencias para “${escapeHtml(state.search)}”.</li>`}
+  }).join('') || `<li style="padding: 0.6rem 0; text-align: center; color: #666; font-style: italic; font-size: 0.9rem;">No hay coincidencias para “${escapeHtml(state.search)}”.</li>` : ''}
         </ul>
         <div style="text-align: center;">
           <button class="button button-primary" style="width: 100%;" data-action="new-patient">Crear una ficha nueva</button>
         </div>
       </section>
-    </div>
-        ${state.showPatientForm ? renderPatientForm() : selected ? renderPatientProfile(selected, openEncounter) : `
-          <div class="empty-state detail-empty"><h2 id="patient-detail-title">Selecciona una ficha</h2><p>El resumen y las visitas previas aparecerán aquí.</p></div>`}
-      </section>
+      ${state.showPatientForm
+    ? `<section class="panel patient-detail patient-form-panel" aria-labelledby="patient-detail-title">${renderPatientForm()}</section>`
+    : selected
+      ? `<section class="panel patient-detail" aria-labelledby="patient-detail-title">${renderPatientProfile(selected, openEncounter)}</section>
+         <section class="panel history-panel" aria-labelledby="history-title">${renderPatientHistory(selected)}</section>`
+      : ''}
     </div>`;
 }
 
@@ -421,28 +479,18 @@ function renderPatientForm() {
 }
 
 function renderPatientProfile(patient, openEncounter) {
-  const canReadHistory = state.mode !== 'supabase' || state.profile?.app_role !== 'reception';
-  const history = canReadHistory ? closedForPatient(patient.id) : [];
   return `
     <div class="detail-heading">
-      <div><p class="eyebrow-text">${state.mode === 'supabase' ? 'Ficha de desarrollo' : 'Ficha de demostración'}</p><h2 id="patient-detail-title">${escapeHtml(patient.name)}</h2></div>
+      <div><p class="eyebrow-text">Ficha del paciente</p><h2 id="patient-detail-title">${escapeHtml(patient.name)}</h2></div>
       <span class="status-pill status-neutral">Registrado</span>
     </div>
     <dl class="patient-facts">
       <div><dt>Documento</dt><dd class="id-value">${state.mode === 'supabase' ? '' : 'DNI demo · '}${escapeHtml(patient.document)}</dd></div>
       <div><dt>Fecha de nacimiento</dt><dd>${formatDate(`${patient.birthDate}T12:00:00`)}</dd></div>
+      <div><dt>Edad</dt><dd>${patientAge(patient.birthDate)}</dd></div>
       <div><dt>Sexo registrado</dt><dd>${escapeHtml(patient.sex || '—')}</dd></div>
       <div><dt>Teléfono</dt><dd>${escapeHtml(patient.phone || '—')}</dd></div>
     </dl>
-    ${canReadHistory ? `<section class="history-section" aria-labelledby="history-title">
-      <header class="subsection-heading"><h3 id="history-title">Historial de atención</h3><span>${history.length} ${history.length === 1 ? 'visita' : 'visitas'}</span></header>
-      ${history.length ? `<ul class="history-list">${history.map((encounter) => `
-        <li class="history-row">
-          <span class="history-date">${formatDate(encounter.closedAt)}</span>
-          <span class="history-copy"><strong>${escapeHtml(encounter.triage?.reason ?? 'Atención previa')}</strong><small>${escapeHtml(encounter.notes)}</small></span>
-          <button class="text-button history-open" type="button" data-action="open-record" data-encounter-id="${encounter.id}">Ver</button>
-        </li>`).join('')}</ul>` : `<p class="empty-inline">${state.mode === 'supabase' ? 'Sin atenciones previas registradas.' : 'Sin atenciones previas en esta demo.'}</p>`}
-    </section>` : '<p class="empty-inline restricted-history">La historia clínica solo está disponible para personal clínico autorizado.</p>'}
     ${openEncounter ? `
       <div class="active-encounter">
         <div><strong>Atención en curso</strong><span>${openEncounter.status === 'triage' ? 'Pendiente de triaje' : 'En cola de consulta'}</span></div>
@@ -454,6 +502,26 @@ function renderPatientProfile(patient, openEncounter) {
         <p>El siguiente paso es confirmar la llegada y tomar el triaje.</p>
         <button class="button button-primary" type="button" data-action="start-encounter" data-patient-id="${patient.id}">Iniciar atención</button>
       </div>`}`;
+}
+
+function renderPatientHistory(patient) {
+  const canReadHistory = state.mode !== 'supabase' || state.profile?.app_role !== 'reception';
+  const history = canReadHistory ? closedForPatient(patient.id) : [];
+  return `
+    <header class="panel-heading">
+      <div><h2 id="history-title">Historial de atención</h2><p class="panel-subtitle">Atenciones previas cerradas</p></div>
+      ${canReadHistory ? `<span class="small-count">${history.length} ${history.length === 1 ? 'visita' : 'visitas'}</span>` : ''}
+    </header>
+    ${canReadHistory
+      ? history.length
+        ? `<ul class="history-list">${history.map((encounter) => `
+          <li class="history-row">
+            <span class="history-date">${formatDate(encounter.closedAt)}</span>
+            <span class="history-copy"><strong>${escapeHtml(encounter.triage?.reason ?? 'Atención previa')}</strong><small>${escapeHtml(encounter.notes)}</small></span>
+            <button class="text-button history-open" type="button" data-action="open-record" data-encounter-id="${encounter.id}">Ver</button>
+          </li>`).join('')}</ul>`
+        : `<p class="empty-inline">${state.mode === 'supabase' ? 'Sin atenciones previas registradas.' : 'Sin atenciones previas en esta demo.'}</p>`
+      : '<p class="empty-inline restricted-history">La historia clínica solo está disponible para personal clínico autorizado.</p>'}`;
 }
 
 function renderTriage() {
@@ -566,10 +634,17 @@ function renderConsultation() {
 function renderConsultationForm(encounter) {
   const patient = patientFor(encounter);
   const triage = encounter.triage ?? {};
-  const history = closedForPatient(patient.id);
   return `
     <div class="work-heading">
-      <div><p class="eyebrow-text">Atención en consulta</p><h2 id="consultation-title">${escapeHtml(patient?.name ?? 'Ficha')}</h2><p class="work-subtitle">${state.mode === 'supabase' ? 'Documento' : 'DNI demo'} · ${escapeHtml(patient?.document)} · Llegó ${formatDate(encounter.arrivedAt, { hour: '2-digit', minute: '2-digit' })}</p></div>
+      <div>
+        <p class="eyebrow-text">Atención en consulta</p>
+        <h2 id="consultation-title">${escapeHtml(patient?.name ?? 'Ficha')}</h2>
+        <p class="work-subtitle">${state.mode === 'supabase' ? 'Documento' : 'DNI demo'} · ${escapeHtml(patient?.document)} · ${patientAge(patient?.birthDate)} · Llegó ${formatDate(encounter.arrivedAt, { hour: '2-digit', minute: '2-digit' })}</p>
+        <div class="consultation-quick-actions">
+          <button class="button button-secondary" type="button" data-action="open-clinical-history">Historia clínica</button>
+          <button class="button button-secondary" type="button" data-action="open-study-results">Resultados de estudios</button>
+        </div>
+      </div>
       <span class="status-pill status-positive">Triaje completo</span>
     </div>
     <section class="triage-summary" aria-labelledby="triage-summary-title">
@@ -584,20 +659,10 @@ function renderConsultationForm(encounter) {
         <div><dt>Talla</dt><dd>${triage.height ?? '—'} <small>cm</small></dd></div>
       </dl>
     </section>
-    <section class="consult-history" aria-labelledby="consult-history-title">
-      <div class="subsection-heading">
-        <h3 id="consult-history-title">Historia clínica previa</h3>
-        <span>${history.length} ${history.length === 1 ? 'visita' : 'visitas'}</span>
-      </div>
-      <p class="history-guidance">Revisa las mediciones, notas y planes registrados en visitas anteriores.</p>
-      ${renderClinicalHistory(history)}
-      ${state.mode !== 'supabase' || state.profile?.app_role === 'admin'
-    ? `<button class="text-button history-profile-link" type="button" data-action="view-patient" data-patient-id="${patient.id}">Abrir ficha e historial completo</button>`
-    : ''}
-    </section>
     <div class="safety-note safety-note-quiet" role="note"><strong>Registro profesional</strong><p>Documenta únicamente la evaluación y el plan que determine el personal. No se generan diagnósticos ni tratamientos automáticos.</p></div>
     ${renderEncounterDiagnosticSection(encounter)}
-    <form class="stack-form consultation-form" id="consultation-form" data-encounter-id="${encounter.id}" novalidate>
+    ${canPrescribeMedicines() ? renderPrescriptionSection(encounter) : ''}
+    <form class="stack-form consultation-form" id="consultation-form" data-encounter-id="${escapeHtml(encounter.id)}" novalidate>
       <div class="field">
         <label for="consult-notes">Notas de consulta</label>
         <textarea class="text-input" id="consult-notes" name="notes" rows="3" required aria-describedby="consult-notes-error">${escapeHtml(encounter.notes)}</textarea>
@@ -615,6 +680,243 @@ function renderConsultationForm(encounter) {
         <button class="button button-primary" type="submit">Cerrar atención</button>
       </div>
     </form>`;
+}
+
+function canPrescribeMedicines() {
+  if (state.mode !== 'supabase') return true;
+  return ['doctor', 'admin'].includes(state.profile?.app_role);
+}
+
+function prescriptionsForEncounter(encounterId) {
+  return state.prescriptions
+    .filter((item) => item.encounterId === encounterId)
+    .sort((a, b) => new Date(b.prescribedAt) - new Date(a.prescribedAt));
+}
+
+function renderPrescriptionSection(encounter) {
+  const list = prescriptionsForEncounter(encounter.id);
+  return `
+    <section class="prescription-section" aria-labelledby="prescription-title">
+      <div class="subsection-heading">
+        <h3 id="prescription-title">Prescripción de medicinas</h3>
+        <span>${list.length} ${list.length === 1 ? 'medicina' : 'medicinas'}</span>
+      </div>
+      <p class="history-guidance">Registra las medicinas que el personal médico indicará al paciente. La aplicación no sugiere dosis ni tratamientos.</p>
+      ${list.length
+      ? `<ul class="prescription-list">${list.map((item) => renderPrescriptionItem(item)).join('')}</ul>`
+      : '<p class="empty-inline">Todavía no hay medicinas prescritas en esta atención.</p>'}
+      <form class="stack-form prescription-form" id="prescription-form" data-encounter-id="${escapeHtml(encounter.id)}" novalidate>
+        <div class="field-grid">
+          <div class="field">
+            <label for="prescription-medication">Medicina</label>
+            <input class="text-input" id="prescription-medication" name="medication" maxlength="120" placeholder="Ej. Paracetamol 500 mg" required aria-describedby="prescription-medication-error">
+            <span class="field-error" id="prescription-medication-error" data-error-for="medication"></span>
+          </div>
+          <div class="field">
+            <label for="prescription-dose">Dosis</label>
+            <input class="text-input" id="prescription-dose" name="dose" maxlength="80" placeholder="Ej. 1 comprimido" required aria-describedby="prescription-dose-error">
+            <span class="field-error" id="prescription-dose-error" data-error-for="dose"></span>
+          </div>
+        </div>
+        <div class="field-grid">
+          <div class="field">
+            <label for="prescription-frequency">Frecuencia</label>
+            <input class="text-input" id="prescription-frequency" name="frequency" maxlength="80" placeholder="Ej. cada 8 horas" required aria-describedby="prescription-frequency-error">
+            <span class="field-error" id="prescription-frequency-error" data-error-for="frequency"></span>
+          </div>
+          <div class="field">
+            <label for="prescription-duration">Duración</label>
+            <input class="text-input" id="prescription-duration" name="duration" maxlength="120" placeholder="Ej. 5 días" aria-describedby="prescription-duration-error">
+            <span class="field-error" id="prescription-duration-error" data-error-for="duration"></span>
+          </div>
+        </div>
+        <div class="field">
+          <label for="prescription-notes">Indicaciones para el paciente (opcional)</label>
+          <textarea class="text-input" id="prescription-notes" name="notes" rows="2" maxlength="500" aria-describedby="prescription-notes-hint prescription-notes-error"></textarea>
+          <span class="field-hint" id="prescription-notes-hint">Ej. tomar con alimentos. Sin sugerencias automáticas.</span>
+          <span class="field-error" id="prescription-notes-error" data-error-for="notes"></span>
+        </div>
+        <p class="form-message" id="prescription-message" role="alert"></p>
+        <div class="form-actions">
+          <button class="button button-primary" type="submit">Prescribir medicina</button>
+        </div>
+      </form>
+    </section>`;
+}
+
+function renderPrescriptionItem(item) {
+  return `
+    <li class="prescription-item">
+      <div class="prescription-item-head">
+        <strong>${escapeHtml(item.medication)}</strong>
+        <span class="status-pill ${item.status === 'active' ? 'status-positive' : 'status-neutral'}">${item.status === 'active' ? 'Activa' : 'Anulada'}</span>
+      </div>
+      <p class="prescription-copy">${escapeHtml(item.dose)} · ${escapeHtml(item.frequency)}${item.duration ? ` · ${escapeHtml(item.duration)}` : ''}</p>
+      ${item.notes ? `<p class="prescription-notes">${escapeHtml(item.notes)}</p>` : ''}
+      <div class="prescription-meta">
+        <span>Prescrita ${formatDate(item.prescribedAt, { hour: '2-digit', minute: '2-digit' })}</span>
+        ${item.cancelledAt ? `<span>Anulada ${formatDate(item.cancelledAt, { hour: '2-digit', minute: '2-digit' })}</span>` : ''}
+        ${item.status === 'active' && canPrescribeMedicines()
+      ? `<button class="text-button" type="button" data-action="cancel-prescription" data-prescription-id="${escapeHtml(item.id)}">Anular</button>`
+      : ''}
+      </div>
+    </li>`;
+}
+
+function renderMedications() {
+  const groups = [];
+  const groupIndex = new Map();
+  [...state.prescriptions]
+    .sort((a, b) => new Date(b.prescribedAt) - new Date(a.prescribedAt))
+    .forEach((item) => {
+      const patient = patientFor(encounterById(item.encounterId));
+      const key = patient?.id ?? 'unknown';
+      if (!groupIndex.has(key)) {
+        const group = { patient, items: [] };
+        groupIndex.set(key, group);
+        groups.push(group);
+      }
+      groupIndex.get(key).items.push(item);
+    });
+  const activeCount = state.prescriptions.filter((item) => item.status === 'active').length;
+  return `
+    <section class="panel medications-panel" aria-labelledby="medications-title">
+      <header class="panel-heading">
+        <div>
+          <h2 id="medications-title">Medicinas prescritas</h2>
+          <p class="panel-subtitle">${groups.length} ${groups.length === 1 ? 'paciente' : 'pacientes'} · ${activeCount} ${activeCount === 1 ? 'prescripción activa' : 'prescripciones activas'} de ${state.prescriptions.length} en total</p>
+        </div>
+      </header>
+      <p class="history-guidance">Lista de medicinas indicadas por el personal médico. La aplicación no sugiere dosis ni tratamientos.</p>
+      ${groups.length ? groups.map((group) => `
+        <section class="diagnostic-patient-group" aria-label="Medicinas de ${escapeHtml(group.patient?.name ?? 'ficha no disponible')}">
+          <div class="diagnostic-patient-head">
+            <span class="patient-initial" aria-hidden="true">${escapeHtml(group.patient?.name.charAt(0) ?? '?')}</span>
+            <span class="diagnostic-patient-copy">
+              <strong>${escapeHtml(group.patient?.name ?? 'Ficha no disponible')}</strong>
+              <small>${state.mode === 'supabase' ? 'Documento' : 'DNI demo'} · ${escapeHtml(group.patient?.document ?? '—')} · ${patientAge(group.patient?.birthDate)} · ${group.items.length} ${group.items.length === 1 ? 'prescripción' : 'prescripciones'}</small>
+            </span>
+          </div>
+          <ul class="prescription-list">${group.items.map((item) => renderPrescriptionItem(item)).join('')}</ul>
+        </section>`).join('')
+      : `<div class="empty-state queue-empty"><p>${state.mode === 'supabase' ? 'Aún no hay medicinas prescritas.' : 'Aún no hay medicinas prescritas en esta sesión de demostración.'}</p></div>`}
+      <p class="diagnostic-safety-note" role="note">Entorno de desarrollo con información ficticia. La aplicación no interpreta prescripciones ni genera tratamientos.</p>
+    </section>`;
+}
+
+function renderClinicalHistoryScreen() {
+  const encounter = encounterById(state.selectedEncounterId);
+  const patient = encounter ? patientFor(encounter) : null;
+  if (!patient) {
+    return `
+      <section class="panel" aria-labelledby="clinical-history-title">
+        <div class="work-heading">
+          <div><p class="eyebrow-text">Historia clínica</p><h2 id="clinical-history-title">Sin paciente en consulta</h2></div>
+          <button class="button button-secondary" type="button" data-action="close-clinical-history">Volver a la consulta</button>
+        </div>
+        <div class="empty-state"><p>Selecciona una atención en la cola de consulta para ver su historia clínica.</p></div>
+      </section>`;
+  }
+  const history = closedForPatient(patient.id);
+  return `
+    <section class="panel history-screen" aria-labelledby="clinical-history-title">
+      <div class="work-heading">
+        <div>
+          <p class="eyebrow-text">Historia clínica</p>
+          <h2 id="clinical-history-title">${escapeHtml(patient.name)}</h2>
+          <p class="work-subtitle">${state.mode === 'supabase' ? 'Documento' : 'DNI demo'} · ${escapeHtml(patient.document)} · ${patientAge(patient.birthDate)}</p>
+        </div>
+        <button class="button button-secondary" type="button" data-action="close-clinical-history">Volver a la consulta</button>
+      </div>
+      <section class="consult-history" aria-labelledby="consult-visits-title">
+        <div class="subsection-heading">
+          <h3 id="consult-visits-title">Atenciones previas</h3>
+          <span>${history.length} ${history.length === 1 ? 'visita' : 'visitas'}</span>
+        </div>
+        <p class="history-guidance">Revisa las mediciones, notas, planes y estudios registrados en visitas anteriores.</p>
+        ${renderClinicalHistory(history)}
+      </section>
+      <p class="diagnostic-safety-note" role="note">Entorno de desarrollo con información ficticia. Estos datos no tienen validez clínica.</p>
+    </section>`;
+}
+
+function renderStudyResultsScreen() {
+  const encounter = encounterById(state.selectedEncounterId);
+  const patient = encounter ? patientFor(encounter) : null;
+  if (!patient) {
+    return `
+      <section class="panel" aria-labelledby="study-results-title">
+        <div class="work-heading">
+          <div><p class="eyebrow-text">Resultados de estudios</p><h2 id="study-results-title">Sin paciente en consulta</h2></div>
+          <button class="button button-secondary" type="button" data-action="close-study-results">Volver a la consulta</button>
+        </div>
+        <div class="empty-state"><p>Selecciona una atención en la cola de consulta para ver los resultados de sus estudios.</p></div>
+      </section>`;
+  }
+  const patientEncounterIds = new Set(
+    state.encounters.filter((item) => item.patientId === patient.id).map((item) => item.id),
+  );
+  const results = state.diagnosticOrders
+    .filter((order) => patientEncounterIds.has(order.encounterId) && ['resulted', 'reviewed'].includes(order.status))
+    .sort((a, b) => new Date(b.resultedAt ?? b.orderedAt) - new Date(a.resultedAt ?? a.orderedAt));
+  return `
+    <section class="panel results-screen" aria-labelledby="study-results-title">
+      <div class="work-heading">
+        <div>
+          <p class="eyebrow-text">Resultados de estudios</p>
+          <h2 id="study-results-title">${escapeHtml(patient.name)}</h2>
+          <p class="work-subtitle">${state.mode === 'supabase' ? 'Documento' : 'DNI demo'} · ${escapeHtml(patient.document)} · ${patientAge(patient.birthDate)}</p>
+        </div>
+        <button class="button button-secondary" type="button" data-action="close-study-results">Volver a la consulta</button>
+      </div>
+      <section class="consult-history" aria-labelledby="study-results-list-title">
+        <div class="subsection-heading">
+          <h3 id="study-results-list-title">Estudios con resultado</h3>
+          <span>${results.length} ${results.length === 1 ? 'estudio' : 'estudios'}</span>
+        </div>
+        <p class="history-guidance">Resultados e informes registrados por el personal de laboratorio e imágenes.</p>
+        ${results.length
+      ? results.map((order) => renderStudyResultCard(order)).join('')
+      : `<p class="empty-inline">${state.mode === 'supabase' ? 'Este paciente aún no tiene estudios con resultado.' : 'Este paciente aún no tiene estudios con resultado en esta sesión.'}</p>`}
+      </section>
+      <p class="diagnostic-safety-note" role="note">Entorno de desarrollo con información ficticia. La aplicación no interpreta resultados ni genera diagnósticos.</p>
+    </section>`;
+}
+
+function renderResultImage(order) {
+  if (!order.resultImage) return '';
+  return `<a class="diagnostic-result-image-link" href="${escapeHtml(order.resultImage)}" target="_blank" rel="noreferrer">
+    <img class="diagnostic-result-image" src="${escapeHtml(order.resultImage)}" alt="Resultado escaneado de ${escapeHtml(order.studyName)}">
+  </a>`;
+}
+
+function renderStudyResultCard(order) {
+  const encounter = encounterById(order.encounterId);
+  return `
+    <article class="study-result-card">
+      <header class="study-result-head">
+        <h4 class="study-result-title">${escapeHtml(order.studyName)}</h4>
+        ${renderDiagnosticStatus(order)}
+      </header>
+      <dl class="diagnostic-facts">
+        <div><dt>Categoría</dt><dd>${diagnosticCategoryLabel(order.category)}</dd></div>
+        <div><dt>Prioridad</dt><dd>${order.priority === 'urgent' ? 'Prioritaria' : 'Habitual'}</dd></div>
+        <div><dt>Solicitado</dt><dd>${formatDate(order.orderedAt)}</dd></div>
+        <div><dt>Resultado emitido</dt><dd>${formatDate(order.resultedAt)}</dd></div>
+        <div><dt>Revisión médica</dt><dd>${order.reviewedAt ? formatDate(order.reviewedAt) : 'Pendiente'}</dd></div>
+        <div><dt>Atención asociada</dt><dd>${formatDate(encounter?.arrivedAt)}</dd></div>
+      </dl>
+      <section class="diagnostic-section">
+        <h3>Indicación</h3>
+        <p class="record-copy-text">${escapeHtml(order.indication)}</p>
+      </section>
+      <section class="diagnostic-section">
+        <div class="subsection-heading"><h3>Resultado / informe</h3><span>${formatDate(order.resultedAt)}</span></div>
+        ${renderResultImage(order)}
+        ${order.resultSummary ? `<p class="diagnostic-result-summary">${escapeHtml(order.resultSummary)}</p>` : ''}
+        ${order.resultDetails ? `<p class="diagnostic-result-details">${escapeHtml(order.resultDetails)}</p>` : ''}
+      </section>
+    </article>`;
 }
 
 function canOrderDiagnosticStudies() {
@@ -720,6 +1022,19 @@ function renderDiagnostics() {
   let selected = orders.find((order) => order.id === state.selectedDiagnosticOrderId) ?? orders[0] ?? null;
   state.selectedDiagnosticOrderId = selected?.id ?? null;
 
+  const groups = [];
+  const groupIndex = new Map();
+  orders.forEach((order) => {
+    const patient = patientFor(encounterById(order.encounterId));
+    const key = patient?.id ?? 'unknown';
+    if (!groupIndex.has(key)) {
+      const group = { patient, orders: [] };
+      groupIndex.set(key, group);
+      groups.push(group);
+    }
+    groupIndex.get(key).orders.push(order);
+  });
+
   return `
     <div class="diagnostics-toolbar" role="group" aria-label="Filtrar estudios">
       ${filters.map((item) => {
@@ -732,21 +1047,28 @@ function renderDiagnostics() {
     <div class="diagnostics-layout">
       <section class="panel diagnostics-list-panel" aria-labelledby="diagnostics-list-title">
         <header class="panel-heading">
-          <div><h2 id="diagnostics-list-title">${filter.id === 'all' ? 'Solicitudes de estudio' : filter.label}</h2><p class="panel-subtitle">${orders.length} ${orders.length === 1 ? 'estudio' : 'estudios'} en esta vista</p></div>
+          <div><h2 id="diagnostics-list-title">Pacientes con estudios</h2><p class="panel-subtitle">${groups.length} ${groups.length === 1 ? 'paciente' : 'pacientes'} · ${orders.length} ${orders.length === 1 ? 'estudio' : 'estudios'} en esta vista</p></div>
         </header>
-        ${orders.length ? `<ul class="diagnostics-list">${orders.map((order) => {
-          const encounter = encounterById(order.encounterId);
-          const patient = patientFor(encounter);
-          const active = selected?.id === order.id;
-          return `<li><button class="diagnostic-row ${active ? 'selected' : ''}" type="button" data-action="select-diagnostic-order" data-order-id="${escapeHtml(order.id)}" aria-pressed="${active}">
-            <span class="diagnostic-row-copy">
-              <strong>${escapeHtml(order.studyName)}</strong>
-              <small>${escapeHtml(patient?.name ?? 'Ficha vinculada')} · ${diagnosticCategoryLabel(order.category)}</small>
-              <small>${formatDate(order.orderedAt)} · ${order.priority === 'urgent' ? 'Prioritaria' : 'Habitual'}</small>
-            </span>
-            ${renderDiagnosticStatus(order)}
-          </button></li>`;
-        }).join('')}</ul>` : `<div class="empty-state queue-empty"><p>${state.diagnosticFilter === 'all' ? 'Aún no hay solicitudes. Los estudios se solicitan desde una consulta activa.' : 'No hay estudios en este estado.'}</p></div>`}
+        ${groups.length ? groups.map((group) => `
+          <section class="diagnostic-patient-group" aria-label="Estudios de ${escapeHtml(group.patient?.name ?? 'ficha no disponible')}">
+            <div class="diagnostic-patient-head">
+              <span class="patient-initial" aria-hidden="true">${escapeHtml(group.patient?.name.charAt(0) ?? '?')}</span>
+              <span class="diagnostic-patient-copy">
+                <strong>${escapeHtml(group.patient?.name ?? 'Ficha no disponible')}</strong>
+                <small>${state.mode === 'supabase' ? 'Documento' : 'DNI demo'} · ${escapeHtml(group.patient?.document ?? '—')} · ${patientAge(group.patient?.birthDate)} · ${group.orders.length} ${group.orders.length === 1 ? 'estudio' : 'estudios'}</small>
+              </span>
+            </div>
+            <ul class="diagnostics-list">${group.orders.map((order) => {
+    const active = selected?.id === order.id;
+    return `<li><button class="diagnostic-row ${active ? 'selected' : ''}" type="button" data-action="select-diagnostic-order" data-order-id="${escapeHtml(order.id)}" aria-pressed="${active}">
+                <span class="diagnostic-row-copy">
+                  <strong>${escapeHtml(order.studyName)}</strong>
+                  <small>${diagnosticCategoryLabel(order.category)} · ${formatDate(order.orderedAt)} · ${order.priority === 'urgent' ? 'Prioritaria' : 'Habitual'}</small>
+                </span>
+                ${renderDiagnosticStatus(order)}
+              </button></li>`;
+  }).join('')}</ul>
+          </section>`).join('') : `<div class="empty-state queue-empty"><p>${state.diagnosticFilter === 'all' ? 'Aún no hay solicitudes. Los estudios se solicitan desde una consulta activa.' : 'No hay estudios en este estado.'}</p></div>`}
       </section>
       ${selected ? renderDiagnosticDetail(selected) : `
         <section class="panel empty-state detail-empty" aria-labelledby="diagnostic-detail-empty-title">
@@ -786,8 +1108,9 @@ function renderDiagnosticDetail(order) {
       ${['resulted', 'reviewed'].includes(order.status) ? `
         <section class="diagnostic-section" aria-labelledby="diagnostic-result-title">
           <div class="subsection-heading"><h3 id="diagnostic-result-title">Resultado / informe</h3><span>${formatDate(order.resultedAt)}</span></div>
-          <p class="diagnostic-result-summary">${escapeHtml(order.resultSummary)}</p>
-          <p class="diagnostic-result-details">${escapeHtml(order.resultDetails)}</p>
+          ${renderResultImage(order)}
+          ${order.resultSummary ? `<p class="diagnostic-result-summary">${escapeHtml(order.resultSummary)}</p>` : ''}
+          ${order.resultDetails ? `<p class="diagnostic-result-details">${escapeHtml(order.resultDetails)}</p>` : ''}
         </section>` : ''}
       ${canProcessDiagnosticStudies() && nextStatus ? `
         <div class="diagnostic-actions">
@@ -796,16 +1119,29 @@ function renderDiagnosticDetail(order) {
       ${canProcessDiagnosticStudies() && order.status === 'in_progress' ? `
         <form class="stack-form diagnostic-result-form" id="diagnostic-result-form" data-order-id="${escapeHtml(order.id)}" novalidate>
           <div class="field">
-            <label for="diagnostic-result-summary">Resumen del resultado</label>
-            <input class="text-input" id="diagnostic-result-summary" name="resultSummary" maxlength="240" required aria-describedby="diagnostic-result-summary-error">
-            <span class="field-error" id="diagnostic-result-summary-error" data-error-for="resultSummary"></span>
+            <label for="diagnostic-result-image">Resultado escaneado (imagen)</label>
+            <input class="file-input" type="file" id="diagnostic-result-image" accept="image/*" capture="environment" aria-describedby="diagnostic-result-image-hint diagnostic-result-image-error">
+            <input type="hidden" id="diagnostic-result-image-data" name="resultImage" value="${escapeHtml(state.pendingResultImage)}">
+            <span class="field-hint" id="diagnostic-result-image-hint">Escanea o fotografía el documento del resultado: se guarda como imagen. En el celular abre la cámara; en la computadora, selecciona el archivo escaneado.</span>
+            <img id="diagnostic-result-image-preview" class="diagnostic-result-image-preview" alt="Vista previa del resultado escaneado"${state.pendingResultImage ? ` src="${escapeHtml(state.pendingResultImage)}"` : ' hidden'}>
+            <button class="text-button scan-clear" type="button" data-action="clear-result-image" id="diagnostic-result-image-clear"${state.pendingResultImage ? '' : ' hidden'}>Quitar imagen</button>
+            <p class="form-message" id="diagnostic-result-image-message" role="alert"></p>
+            <span class="field-error" id="diagnostic-result-image-error" data-error-for="resultImage"></span>
           </div>
-          <div class="field">
-            <label for="diagnostic-result-details">${order.category === 'imaging' ? 'Informe radiológico' : 'Resultado del laboratorio'}</label>
-            <textarea class="text-input" id="diagnostic-result-details" name="resultDetails" rows="4" maxlength="10000" required aria-describedby="diagnostic-result-details-hint diagnostic-result-details-error"></textarea>
-            <span class="field-hint" id="diagnostic-result-details-hint">${order.category === 'imaging' ? 'Transcribe el informe validado por el profesional responsable.' : 'Registra parámetro, valor, unidad y rango de referencia indicado por el laboratorio.'} La aplicación no interpreta estos datos.</span>
-            <span class="field-error" id="diagnostic-result-details-error" data-error-for="resultDetails"></span>
-          </div>
+          <details class="study-order-disclosure">
+            <summary>Alternativa: escribe el resultado</summary>
+            <div class="field">
+              <label for="diagnostic-result-summary">Resumen del resultado</label>
+              <input class="text-input" id="diagnostic-result-summary" name="resultSummary" maxlength="240" aria-describedby="diagnostic-result-summary-error">
+              <span class="field-error" id="diagnostic-result-summary-error" data-error-for="resultSummary"></span>
+            </div>
+            <div class="field">
+              <label for="diagnostic-result-details">${order.category === 'imaging' ? 'Informe radiológico' : 'Resultado del laboratorio'}</label>
+              <textarea class="text-input" id="diagnostic-result-details" name="resultDetails" rows="4" maxlength="10000" aria-describedby="diagnostic-result-details-hint diagnostic-result-details-error"></textarea>
+              <span class="field-hint" id="diagnostic-result-details-hint">${order.category === 'imaging' ? 'Transcribe el informe validado por el profesional responsable.' : 'Registra parámetro, valor, unidad y rango de referencia indicado por el laboratorio.'} La aplicación no interpreta estos datos.</span>
+              <span class="field-error" id="diagnostic-result-details-error" data-error-for="resultDetails"></span>
+            </div>
+          </details>
           <p class="form-message" id="diagnostic-result-message" role="alert"></p>
           <div class="form-actions"><button class="button button-primary" type="submit">Registrar resultado</button></div>
         </form>` : ''}
@@ -926,7 +1262,8 @@ async function refreshRemoteWorkspace() {
   state.patients = workspace.patients;
   state.encounters = workspace.encounters;
   state.diagnosticOrders = workspace.diagnosticOrders;
-  if (!state.patients.some((patient) => patient.id === state.selectedPatientId)) {
+  state.prescriptions = workspace.prescriptions ?? [];
+  if (state.selectedPatientId && !state.patients.some((patient) => patient.id === state.selectedPatientId)) {
     state.selectedPatientId = state.patients[0]?.id ?? null;
   }
   if (!state.diagnosticOrders.some((order) => order.id === state.selectedDiagnosticOrderId)) {
@@ -951,6 +1288,7 @@ async function activateSession(session) {
     } else {
       state.patients = [];
       state.encounters = [];
+      state.prescriptions = [];
     }
   } catch {
     state.connectionError = 'No se pudo leer el perfil o los datos. Verifica que aplicaste la migración SQL y que las políticas RLS están activas.';
@@ -1028,6 +1366,9 @@ function navigate(view, { preserveToast = false } = {}) {
     return;
   }
   state.page = view;
+  state.showClinicalHistory = false;
+  state.showStudyResults = false;
+  state.pendingResultImage = '';
   state.menuOpen = false;
   if (!preserveToast) state.toast = '';
   if (view === 'triage') {
@@ -1161,8 +1502,25 @@ root.addEventListener('click', async (event) => {
     state.diagnosticFilter = button.dataset.filter;
     renderShell();
   }
+  if (action === 'clear-result-image') {
+    state.pendingResultImage = '';
+    const data = document.querySelector('#diagnostic-result-image-data');
+    const preview = document.querySelector('#diagnostic-result-image-preview');
+    const picker = document.querySelector('#diagnostic-result-image');
+    const message = document.querySelector('#diagnostic-result-image-message');
+    const clear = document.querySelector('#diagnostic-result-image-clear');
+    if (data) data.value = '';
+    if (preview) {
+      preview.hidden = true;
+      preview.removeAttribute('src');
+    }
+    if (picker) picker.value = '';
+    if (message) message.textContent = '';
+    if (clear) clear.hidden = true;
+  }
   if (action === 'select-diagnostic-order') {
     state.selectedDiagnosticOrderId = button.dataset.orderId;
+    state.pendingResultImage = '';
     renderShell();
   }
   if (action === 'view-study') {
@@ -1182,6 +1540,7 @@ root.addEventListener('click', async (event) => {
         Object.assign(order, advanceDiagnosticOrder(order, button.dataset.nextStatus));
       }
       state.selectedDiagnosticOrderId = order.id;
+      state.pendingResultImage = '';
       state.toast = 'El estado del estudio fue actualizado.';
       renderShell();
     } catch (error) {
@@ -1238,15 +1597,60 @@ root.addEventListener('click', async (event) => {
     state.toast = 'Nota y plan guardados en memoria para esta sesión.';
     renderShell();
   }
+  if (action === 'cancel-prescription') {
+    const prescription = state.prescriptions.find((item) => item.id === button.dataset.prescriptionId);
+    if (!prescription) return;
+    if (state.mode === 'supabase') {
+      button.disabled = true;
+      try {
+        await repository.cancelPrescription(prescription.id);
+        await refreshRemoteWorkspace();
+        state.toast = 'Prescripción anulada.';
+        renderShell();
+      } catch (error) {
+        showActionError(null, error);
+        if (button.isConnected) button.disabled = false;
+      }
+      return;
+    }
+    try {
+      Object.assign(prescription, cancelPrescription(prescription));
+      state.toast = 'Prescripción anulada.';
+    } catch (error) {
+      state.toast = error?.message ?? 'No se pudo anular la prescripción.';
+    }
+    renderShell();
+  }
+  if (action === 'open-clinical-history') {
+    state.showClinicalHistory = true;
+    state.showStudyResults = false;
+    state.toast = '';
+    renderShell();
+    document.querySelector('h1')?.focus({ preventScroll: true });
+  }
+  if (action === 'close-clinical-history') {
+    state.showClinicalHistory = false;
+    state.toast = '';
+    renderShell();
+    document.querySelector('h1')?.focus({ preventScroll: true });
+  }
+  if (action === 'open-study-results') {
+    state.showStudyResults = true;
+    state.showClinicalHistory = false;
+    state.toast = '';
+    renderShell();
+    document.querySelector('h1')?.focus({ preventScroll: true });
+  }
+  if (action === 'close-study-results') {
+    state.showStudyResults = false;
+    state.toast = '';
+    renderShell();
+    document.querySelector('h1')?.focus({ preventScroll: true });
+  }
   if (action === 'view-patient') {
     state.selectedPatientId = button.dataset.patientId;
     state.showPatientForm = false;
     navigate('reception');
-  }
-  if (action === 'view-history') {
-    const closed = openByStatus('closed');
-    state.toast = `Mostrando ${closed.length} ${closed.length === 1 ? 'visita' : 'visitas'} cerradas`;
-    renderShell();
   }
 });
 
@@ -1319,6 +1723,12 @@ root.addEventListener('submit', async (event) => {
 
   if (form.id === 'diagnostic-result-form') {
     const fields = Object.fromEntries(new FormData(form));
+    const image = String(fields.resultImage ?? '').trim();
+    if (image) {
+      fields.resultSummary = String(fields.resultSummary ?? '').trim() || 'Resultado escaneado';
+      fields.resultDetails = String(fields.resultDetails ?? '').trim()
+        || 'Imagen adjunta del resultado; revisa el documento escaneado.';
+    }
     const errors = validateDiagnosticResult(fields);
     if (!showFormErrors(form, errors, 'diagnostic-result-message')) return;
     const order = state.diagnosticOrders.find((item) => item.id === form.dataset.orderId);
@@ -1332,6 +1742,7 @@ root.addEventListener('submit', async (event) => {
       } else {
         Object.assign(order, recordDiagnosticResult(order, fields));
       }
+      state.pendingResultImage = '';
       state.selectedDiagnosticOrderId = order.id;
       state.toast = state.mode === 'supabase'
         ? 'Resultado guardado en Supabase para revisión médica.'
@@ -1418,6 +1829,31 @@ root.addEventListener('submit', async (event) => {
     return;
   }
 
+  if (form.id === 'prescription-form') {
+    const fields = Object.fromEntries(new FormData(form));
+    const errors = validatePrescription(fields);
+    if (!showFormErrors(form, errors, 'prescription-message')) return;
+    const encounter = encounterById(form.dataset.encounterId);
+    if (!encounter) return;
+    const submitButton = form.querySelector('[type="submit"]');
+    submitButton.disabled = true;
+    try {
+      if (state.mode === 'supabase') {
+        await repository.createPrescription(encounter.id, fields);
+        await refreshRemoteWorkspace();
+      } else {
+        state.prescriptions.unshift(createPrescription(encounter, fields, state.nextPrescriptionSequence));
+        state.nextPrescriptionSequence += 1;
+      }
+      state.toast = 'Medicina prescrita y registrada en la atención.';
+      renderShell();
+    } catch (error) {
+      showActionError(form, error);
+      if (submitButton.isConnected) submitButton.disabled = false;
+    }
+    return;
+  }
+
   if (form.id === 'consultation-form') {
     const fields = Object.fromEntries(new FormData(form));
     const errors = validateConsultation(fields);
@@ -1462,11 +1898,50 @@ root.addEventListener('keydown', (event) => {
     renderShell();
     document.querySelector('.menu-toggle')?.focus();
   }
+  if ((event.key === 'Enter' || event.key === ' ') && event.target.matches('li[data-action="select-patient"]')) {
+    event.preventDefault();
+    event.target.click();
+  }
 });
 
 root.addEventListener('input', (event) => {
   if (event.target.matches('#patient-document')) {
     event.target.value = event.target.value.replace(/\D/g, '').slice(0, 8);
+  }
+  if (event.target.id === 'patient-query') {
+    const caret = event.target.selectionStart ?? event.target.value.length;
+    state.search = event.target.value;
+    renderShell();
+    const input = document.querySelector('#patient-query');
+    if (input) {
+      input.focus();
+      input.setSelectionRange(caret, caret);
+    }
+  }
+});
+
+root.addEventListener('change', async (event) => {
+  if (event.target.id !== 'diagnostic-result-image') return;
+  const file = event.target.files?.[0];
+  const message = document.querySelector('#diagnostic-result-image-message');
+  if (message) message.textContent = '';
+  if (!file) return;
+  try {
+    const dataUrl = await compressImageFile(file);
+    state.pendingResultImage = dataUrl;
+    const data = document.querySelector('#diagnostic-result-image-data');
+    const preview = document.querySelector('#diagnostic-result-image-preview');
+    const clear = document.querySelector('#diagnostic-result-image-clear');
+    if (data) data.value = dataUrl;
+    if (preview) {
+      preview.src = dataUrl;
+      preview.hidden = false;
+    }
+    if (clear) clear.hidden = false;
+  } catch (error) {
+    state.pendingResultImage = '';
+    event.target.value = '';
+    if (message) message.textContent = error?.message ?? 'No se pudo leer la imagen.';
   }
 });
 

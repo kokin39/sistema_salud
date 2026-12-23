@@ -5,7 +5,7 @@ alter table public.staff_profiles
   add constraint staff_profiles_app_role_check
   check (app_role in ('pending', 'reception', 'triage', 'doctor', 'diagnostics', 'admin'));
 
-create table public.diagnostic_orders (
+create table if not exists public.diagnostic_orders (
   id uuid primary key default gen_random_uuid(),
   encounter_id uuid not null references public.encounters (id) on delete restrict,
   category text not null check (category in ('laboratory', 'imaging')),
@@ -42,11 +42,12 @@ create table public.diagnostic_orders (
   check (status <> 'reviewed' or reviewed_at is not null)
 );
 
-create index diagnostic_orders_encounter_ordered
+create index if not exists diagnostic_orders_encounter_ordered
   on public.diagnostic_orders (encounter_id, ordered_at desc);
-create index diagnostic_orders_status_ordered
+create index if not exists diagnostic_orders_status_ordered
   on public.diagnostic_orders (status, ordered_at);
 
+drop trigger if exists diagnostic_orders_set_updated_at on public.diagnostic_orders;
 create trigger diagnostic_orders_set_updated_at
   before update on public.diagnostic_orders
   for each row execute function public.set_updated_at();
@@ -97,14 +98,17 @@ revoke all on function public.diagnostics_can_access_encounter(uuid) from public
 grant execute on function public.diagnostics_can_access_patient(uuid) to authenticated;
 grant execute on function public.diagnostics_can_access_encounter(uuid) to authenticated;
 
+drop policy if exists "diagnostics read patients linked to study orders" on public.patients;
 create policy "diagnostics read patients linked to study orders"
   on public.patients for select to authenticated
   using ((select public.diagnostics_can_access_patient(id)));
 
+drop policy if exists "diagnostics read encounters linked to study orders" on public.encounters;
 create policy "diagnostics read encounters linked to study orders"
   on public.encounters for select to authenticated
   using ((select public.diagnostics_can_access_encounter(id)));
 
+drop policy if exists "clinical and diagnostics staff read study orders" on public.diagnostic_orders;
 create policy "clinical and diagnostics staff read study orders"
   on public.diagnostic_orders for select to authenticated
   using ((select public.current_staff_role()) in ('doctor', 'diagnostics', 'admin'));

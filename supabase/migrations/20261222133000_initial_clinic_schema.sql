@@ -1,4 +1,4 @@
-create table public.staff_profiles (
+create table if not exists public.staff_profiles (
   user_id uuid primary key references auth.users (id) on delete cascade,
   full_name text not null,
   app_role text not null default 'pending'
@@ -6,7 +6,7 @@ create table public.staff_profiles (
   created_at timestamptz not null default now()
 );
 
-create table public.patients (
+create table if not exists public.patients (
   id uuid primary key default gen_random_uuid(),
   document_number text not null unique check (length(trim(document_number)) > 0),
   full_name text not null check (length(trim(full_name)) >= 3),
@@ -18,7 +18,7 @@ create table public.patients (
   updated_at timestamptz not null default now()
 );
 
-create table public.encounters (
+create table if not exists public.encounters (
   id uuid primary key default gen_random_uuid(),
   patient_id uuid not null references public.patients (id) on delete restrict,
   status text not null default 'triage'
@@ -31,11 +31,11 @@ create table public.encounters (
   updated_at timestamptz not null default now()
 );
 
-create unique index encounters_one_open_per_patient
+create unique index if not exists encounters_one_open_per_patient
   on public.encounters (patient_id)
   where status <> 'closed';
 
-create table public.triage_records (
+create table if not exists public.triage_records (
   encounter_id uuid primary key references public.encounters (id) on delete restrict,
   reason text not null check (length(trim(reason)) >= 3),
   temperature_c numeric(4, 1) not null check (temperature_c between 30 and 45),
@@ -50,7 +50,7 @@ create table public.triage_records (
   check (systolic_mmhg > diastolic_mmhg)
 );
 
-create table public.consultation_records (
+create table if not exists public.consultation_records (
   encounter_id uuid primary key references public.encounters (id) on delete restrict,
   notes text not null check (length(trim(notes)) >= 3),
   plan text not null check (length(trim(plan)) >= 3),
@@ -237,9 +237,14 @@ $$;
 
 revoke all on function public.handle_new_auth_user() from public, anon, authenticated;
 
-create trigger on_auth_user_created
-  after insert on auth.users
-  for each row execute function public.handle_new_auth_user();
+do $$
+begin
+  create trigger on_auth_user_created
+    after insert on auth.users
+    for each row execute function public.handle_new_auth_user();
+exception
+  when duplicate_object then null;
+end $$;
 
 create or replace function public.set_updated_at()
 returns trigger
@@ -254,10 +259,12 @@ $$;
 
 revoke all on function public.set_updated_at() from public, anon, authenticated;
 
+drop trigger if exists patients_set_updated_at on public.patients;
 create trigger patients_set_updated_at
   before update on public.patients
   for each row execute function public.set_updated_at();
 
+drop trigger if exists encounters_set_updated_at on public.encounters;
 create trigger encounters_set_updated_at
   before update on public.encounters
   for each row execute function public.set_updated_at();
@@ -278,32 +285,39 @@ grant insert (document_number, full_name, birth_date, sex, phone) on public.pati
 grant update (document_number, full_name, birth_date, sex, phone) on public.patients to authenticated;
 grant insert (patient_id, status, arrived_at) on public.encounters to authenticated;
 
+drop policy if exists "staff read own profile or admin reads all" on public.staff_profiles;
 create policy "staff read own profile or admin reads all"
   on public.staff_profiles for select to authenticated
   using (user_id = (select auth.uid()) or (select public.current_staff_role()) = 'admin');
 
+drop policy if exists "admins manage staff profiles" on public.staff_profiles;
 create policy "admins manage staff profiles"
   on public.staff_profiles for update to authenticated
   using ((select public.current_staff_role()) = 'admin')
   with check ((select public.current_staff_role()) = 'admin');
 
+drop policy if exists "active staff read patients" on public.patients;
 create policy "active staff read patients"
   on public.patients for select to authenticated
   using ((select public.current_staff_role()) in ('reception', 'triage', 'doctor', 'admin'));
 
+drop policy if exists "reception or admins create patients" on public.patients;
 create policy "reception or admins create patients"
   on public.patients for insert to authenticated
   with check ((select public.current_staff_role()) in ('reception', 'admin'));
 
+drop policy if exists "reception or admins update patients" on public.patients;
 create policy "reception or admins update patients"
   on public.patients for update to authenticated
   using ((select public.current_staff_role()) in ('reception', 'admin'))
   with check ((select public.current_staff_role()) in ('reception', 'admin'));
 
+drop policy if exists "active staff read encounter queue" on public.encounters;
 create policy "active staff read encounter queue"
   on public.encounters for select to authenticated
   using ((select public.current_staff_role()) in ('reception', 'triage', 'doctor', 'admin'));
 
+drop policy if exists "reception or admins create encounters" on public.encounters;
 create policy "reception or admins create encounters"
   on public.encounters for insert to authenticated
   with check (
@@ -311,15 +325,18 @@ create policy "reception or admins create encounters"
     and status = 'triage'
   );
 
+drop policy if exists "clinical staff update encounter workflow" on public.encounters;
 create policy "clinical staff update encounter workflow"
   on public.encounters for update to authenticated
   using ((select public.current_staff_role()) in ('triage', 'doctor', 'admin'))
   with check ((select public.current_staff_role()) in ('triage', 'doctor', 'admin'));
 
+drop policy if exists "triage and doctors read triage history" on public.triage_records;
 create policy "triage and doctors read triage history"
   on public.triage_records for select to authenticated
   using ((select public.current_staff_role()) in ('triage', 'doctor', 'admin'));
 
+drop policy if exists "triage staff create triage records" on public.triage_records;
 create policy "triage staff create triage records"
   on public.triage_records for insert to authenticated
   with check (
@@ -327,6 +344,7 @@ create policy "triage staff create triage records"
     and recorded_by = (select auth.uid())
   );
 
+drop policy if exists "triage staff update triage records" on public.triage_records;
 create policy "triage staff update triage records"
   on public.triage_records for update to authenticated
   using ((select public.current_staff_role()) in ('triage', 'admin'))
@@ -340,10 +358,12 @@ create policy "triage staff update triage records"
     )
   );
 
+drop policy if exists "doctors read consultation history" on public.consultation_records;
 create policy "doctors read consultation history"
   on public.consultation_records for select to authenticated
   using ((select public.current_staff_role()) in ('doctor', 'admin'));
 
+drop policy if exists "doctors create consultation records" on public.consultation_records;
 create policy "doctors create consultation records"
   on public.consultation_records for insert to authenticated
   with check (
@@ -351,6 +371,7 @@ create policy "doctors create consultation records"
     and doctor_id = (select auth.uid())
   );
 
+drop policy if exists "doctors update consultation records" on public.consultation_records;
 create policy "doctors update consultation records"
   on public.consultation_records for update to authenticated
   using ((select public.current_staff_role()) in ('doctor', 'admin'))

@@ -22,7 +22,7 @@ npm run build
 
 ## Conectar un proyecto Supabase de desarrollo
 
-1. Crea un proyecto Supabase separado para pruebas. En su SQL Editor ejecuta, en este orden, `supabase/migrations/20261222133000_initial_clinic_schema.sql`, `supabase/migrations/20261222143000_diagnostic_orders.sql` y `supabase/seed.sql`. Las migraciones agregan el esquema/RLS; el seed solo inserta ejemplos ficticios.
+1. Crea un proyecto Supabase separado para pruebas. **Opción rápida:** en su SQL Editor pega y ejecuta una sola vez `supabase/setup-complete.sql` (archivo generado que concatena las 4 migraciones + seed, y es re-ejecutable: si algo ya existe se omite o se reemplaza sin error). **Opción manual:** ejecuta en este orden `supabase/migrations/20261222133000_initial_clinic_schema.sql`, `supabase/migrations/20261222143000_diagnostic_orders.sql`, `supabase/migrations/20261222190000_result_image.sql`, `supabase/migrations/20261222210000_prescriptions.sql` y `supabase/seed.sql`. Las migraciones agregan el esquema/RLS; el seed solo inserta ejemplos ficticios. Copia siempre el contenido completo del archivo: si el script llega corto al editor, Postgres responde «unterminated dollar-quoted string» y no se aplica nada. Después de modificar una migración, regenera el script único con: `cat supabase/migrations/*.sql supabase/seed.sql > supabase/setup-complete.sql` (previo al header).
 2. Desactiva los registros públicos en Authentication. Invita cuentas de prueba desde el panel de Supabase; el trigger crea cada perfil con rol `pending`.
 3. En SQL Editor, asigna el primer rol administrador a la cuenta de prueba que invitaste:
 
@@ -42,8 +42,9 @@ Con la configuración presente, la app muestra login y usa Supabase Auth, Postgr
 ## Estudios de laboratorio e imágenes
 
 - En una consulta activa, el médico puede solicitar hemograma, glucosa, examen completo de orina, urocultivo, radiografía de tórax o radiografía de extremidad, con indicación y prioridad definidas por el personal.
-- El rol `diagnostics` puede ver solo las fichas y atenciones vinculadas a estudios, confirmar la recepción/agendamiento, pasar el estudio a proceso e ingresar un resumen y resultado/informe. No puede acceder a notas de consulta ni planes.
-- Un médico o administrador puede revisar los resultados. El sistema registra estados y fechas de las transiciones, pero todavía no tiene auditoría inmutable, carga de archivos, almacenamiento privado de informes ni visor DICOM.
+- El rol `diagnostics` puede ver solo las fichas y atenciones vinculadas a estudios, confirmar la recepción/agendamiento, pasar el estudio a proceso e ingresar el resultado. El resultado puede registrarse **escaneando o fotografiando el documento como imagen** (se guarda comprimida en JPEG) o, como alternativa, escribiendo el resumen y el informe en texto. No puede acceder a notas de consulta ni planes.
+- Un médico o administrador puede revisar los resultados, incluida la imagen escaneada adjunta. El sistema registra estados y fechas de las transiciones, pero todavía no tiene auditoría inmutable, almacenamiento privado de archivos ni visor DICOM; la imagen se guarda como un dato (data URL) en la propia fila del estudio y puede superar unos cientos de KB.
+- En una consulta activa, el médico puede prescribir medicinas (nombre, dosis, frecuencia, duración e indicaciones) y anularlas mientras estén activas; la sección **Medicinas** del menú lateral lista las prescripciones agrupadas por paciente, con la edad y el estado de cada una. La aplicación no sugiere dosis ni tratamientos.
 - Los datos de seed son demostrativos y carecen de validez clínica. La app no calcula rangos de referencia, no marca valores anormales y no genera interpretación, diagnóstico ni tratamiento.
 
 La alternativa Supabase local por CLI requiere Docker:

@@ -128,6 +128,7 @@ export function createDemoState() {
         reviewedAt: null,
         resultSummary: 'Resultado simulado; sin validez clínica.',
         resultDetails: 'Muestra de demostración. No contiene valores ni interpretación médica.',
+        resultImage: '',
       },
       {
         id: 'EST-DEMO-924',
@@ -146,10 +147,42 @@ export function createDemoState() {
         reviewedAt: null,
         resultSummary: '',
         resultDetails: '',
+        resultImage: '',
+      },
+    ],
+    prescriptions: [
+      {
+        id: 'MED-DEMO-001',
+        encounterId: 'AT-DEMO-722',
+        patientId: 'PAC-DEMO-316',
+        medication: 'Paracetamol 500 mg',
+        dose: '1 comprimido',
+        frequency: 'cada 8 horas',
+        duration: '5 días',
+        notes: 'Indicación ficticia de demostración; no constituye un tratamiento real.',
+        status: 'active',
+        prescribedAt: '2026-10-04T11:40:00-05:00',
+        cancelledAt: null,
+      },
+      {
+        id: 'MED-DEMO-002',
+        encounterId: 'AT-DEMO-691',
+        patientId: 'PAC-DEMO-316',
+        medication: 'Ibuprofeno 400 mg',
+        dose: '1 comprimido',
+        frequency: 'cada 12 horas',
+        duration: '3 días',
+        notes: 'Muestra de demostración anulada para mostrar el estado.',
+        status: 'cancelled',
+        prescribedAt: '2026-06-22T09:05:00-05:00',
+        cancelledAt: '2026-06-23T10:00:00-05:00',
       },
     ],
     page: 'reception',
-    selectedPatientId: patients[0].id,
+    selectedPatientId: null,
+    showClinicalHistory: false,
+    showStudyResults: false,
+    nextPrescriptionSequence: 1,
     selectedEncounterId: null,
     selectedRecordId: encounters[0].id,
     search: '',
@@ -158,6 +191,7 @@ export function createDemoState() {
     nextDiagnosticOrderSequence: 1,
     selectedDiagnosticOrderId: 'EST-DEMO-923',
     diagnosticFilter: 'all',
+    pendingResultImage: '',
     menuOpen: false,
     toast: '',
   };
@@ -243,14 +277,26 @@ export function validateDiagnosticOrder(fields, encounter) {
   return errors;
 }
 
+const RESULT_IMAGE_PATTERN = /^data:image\/[a-z.+-]+;base64,[a-z0-9+/=]+$/i;
+
 export function validateDiagnosticResult(fields) {
   const errors = {};
+  const image = String(fields.resultImage ?? '').trim();
   const summary = String(fields.resultSummary ?? '').trim();
   const details = String(fields.resultDetails ?? '').trim();
 
-  if (summary.length < 3) errors.resultSummary = 'Ingresa un resumen del resultado.';
+  if (image) {
+    if (!RESULT_IMAGE_PATTERN.test(image)) {
+      errors.resultImage = 'Adjunta una imagen válida del resultado (foto o escaneo).';
+    }
+    if (summary.length > 240) errors.resultSummary = 'El resumen no puede superar 240 caracteres.';
+    if (details.length > 10000) errors.resultDetails = 'El resultado no puede superar 10 000 caracteres.';
+    return errors;
+  }
+
+  if (summary.length < 3) errors.resultSummary = 'Escanea el resultado o ingresa un resumen del resultado.';
   else if (summary.length > 240) errors.resultSummary = 'El resumen no puede superar 240 caracteres.';
-  if (details.length < 3) errors.resultDetails = 'Ingresa el resultado o informe del estudio.';
+  if (details.length < 3) errors.resultDetails = 'Escanea el resultado o ingresa el resultado o informe del estudio.';
   else if (details.length > 10000) errors.resultDetails = 'El resultado no puede superar 10 000 caracteres.';
   return errors;
 }
@@ -277,6 +323,7 @@ export function createDiagnosticOrder(encounter, fields, sequence, now = new Dat
     reviewedAt: null,
     resultSummary: '',
     resultDetails: '',
+    resultImage: '',
   };
 }
 
@@ -307,11 +354,17 @@ export function recordDiagnosticResult(order, fields, now = new Date()) {
   }
   const errors = validateDiagnosticResult(fields);
   if (Object.keys(errors).length) throw new Error('No se puede registrar un resultado incompleto.');
+  const image = String(fields.resultImage ?? '').trim();
+  const summary = String(fields.resultSummary ?? '').trim()
+    || (image ? 'Resultado escaneado' : '');
+  const details = String(fields.resultDetails ?? '').trim()
+    || (image ? 'Imagen adjunta del resultado; revisa el documento escaneado.' : '');
   return {
     ...order,
     status: 'resulted',
-    resultSummary: String(fields.resultSummary).trim(),
-    resultDetails: String(fields.resultDetails).trim(),
+    resultSummary: summary,
+    resultDetails: details,
+    resultImage: image,
     resultedAt: now.toISOString(),
     updatedAt: now.toISOString(),
   };
@@ -326,6 +379,54 @@ export function reviewDiagnosticOrder(order, now = new Date()) {
     status: 'reviewed',
     reviewedAt: now.toISOString(),
     updatedAt: now.toISOString(),
+  };
+}
+
+export function validatePrescription(fields) {
+  const errors = {};
+  const medication = String(fields.medication ?? '').trim();
+  const dose = String(fields.dose ?? '').trim();
+  const frequency = String(fields.frequency ?? '').trim();
+  const duration = String(fields.duration ?? '').trim();
+  const notes = String(fields.notes ?? '').trim();
+
+  if (medication.length < 2) errors.medication = 'Ingresa el nombre de la medicina.';
+  else if (medication.length > 120) errors.medication = 'El nombre no puede superar 120 caracteres.';
+  if (!dose) errors.dose = 'Ingresa la dosis (ej. 1 comprimido de 500 mg).';
+  else if (dose.length > 80) errors.dose = 'La dosis no puede superar 80 caracteres.';
+  if (frequency.length < 3) errors.frequency = 'Ingresa la frecuencia (ej. cada 8 horas).';
+  else if (frequency.length > 80) errors.frequency = 'La frecuencia no puede superar 80 caracteres.';
+  if (duration.length > 120) errors.duration = 'La duración no puede superar 120 caracteres.';
+  if (notes.length > 500) errors.notes = 'Las indicaciones no pueden superar 500 caracteres.';
+  return errors;
+}
+
+export function createPrescription(encounter, fields, sequence, now = new Date()) {
+  const errors = validatePrescription(fields);
+  if (Object.keys(errors).length) throw new Error('Revisa los datos de la prescripción.');
+  return {
+    id: `MED-${now.getFullYear()}-${String(sequence).padStart(3, '0')}`,
+    encounterId: encounter.id,
+    patientId: encounter.patientId,
+    medication: String(fields.medication).trim(),
+    dose: String(fields.dose).trim(),
+    frequency: String(fields.frequency).trim(),
+    duration: String(fields.duration ?? '').trim(),
+    notes: String(fields.notes ?? '').trim(),
+    status: 'active',
+    prescribedAt: now.toISOString(),
+    cancelledAt: null,
+  };
+}
+
+export function cancelPrescription(prescription, now = new Date()) {
+  if (prescription.status !== 'active') {
+    throw new Error('La prescripción ya está anulada.');
+  }
+  return {
+    ...prescription,
+    status: 'cancelled',
+    cancelledAt: now.toISOString(),
   };
 }
 

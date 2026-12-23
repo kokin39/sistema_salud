@@ -79,11 +79,27 @@ export function mapDiagnosticOrder(row) {
     startedAt: row.started_at,
     resultSummary: row.result_summary ?? '',
     resultDetails: row.result_details ?? '',
+    resultImage: row.result_image ?? '',
     resultedAt: row.resulted_at,
     resultEnteredBy: row.result_entered_by,
     reviewedAt: row.reviewed_at,
     reviewedBy: row.reviewed_by,
     updatedAt: row.updated_at,
+  };
+}
+
+export function mapPrescription(row) {
+  return {
+    id: row.id,
+    encounterId: row.encounter_id,
+    medication: row.medication,
+    dose: row.dose ?? '',
+    frequency: row.frequency ?? '',
+    duration: row.duration ?? '',
+    notes: row.notes ?? '',
+    status: row.status,
+    prescribedAt: row.prescribed_at,
+    cancelledAt: row.cancelled_at ?? null,
   };
 }
 
@@ -100,7 +116,7 @@ export function createSupabaseRepository(client) {
     },
 
     async getWorkspace() {
-      const [patientsResult, encountersResult, diagnosticOrdersResult] = await Promise.all([
+      const [patientsResult, encountersResult, diagnosticOrdersResult, prescriptionsResult] = await Promise.all([
         client
           .from('patients')
           .select('id, document_number, full_name, birth_date, sex, phone')
@@ -111,18 +127,24 @@ export function createSupabaseRepository(client) {
           .order('arrived_at'),
         client
           .from('diagnostic_orders')
-          .select('id, encounter_id, category, study_code, study_name, indication, priority, status, ordered_by, ordered_at, collected_at, scheduled_at, started_at, result_summary, result_details, resulted_at, result_entered_by, reviewed_at, reviewed_by, updated_at')
+          .select('id, encounter_id, category, study_code, study_name, indication, priority, status, ordered_by, ordered_at, collected_at, scheduled_at, started_at, result_summary, result_details, result_image, resulted_at, result_entered_by, reviewed_at, reviewed_by, updated_at')
           .order('ordered_at', { ascending: false }),
+        client
+          .from('prescriptions')
+          .select('id, encounter_id, medication, dose, frequency, duration, notes, status, prescribed_by, prescribed_at, cancelled_at, cancelled_by, updated_at')
+          .order('prescribed_at', { ascending: false }),
       ]);
 
       if (patientsResult.error) throw patientsResult.error;
       if (encountersResult.error) throw encountersResult.error;
       if (diagnosticOrdersResult.error) throw diagnosticOrdersResult.error;
+      if (prescriptionsResult.error) throw prescriptionsResult.error;
 
       return {
         patients: patientsResult.data.map(mapPatient),
         encounters: encountersResult.data.map(mapEncounter),
         diagnosticOrders: diagnosticOrdersResult.data.map(mapDiagnosticOrder),
+        prescriptions: prescriptionsResult.data.map(mapPrescription),
       };
     },
 
@@ -203,10 +225,12 @@ export function createSupabaseRepository(client) {
     },
 
     async submitDiagnosticResult(orderId, fields) {
+      const image = String(fields.resultImage ?? '').trim();
       const { error } = await client.rpc('submit_diagnostic_result', {
         p_order_id: orderId,
         p_result_summary: String(fields.resultSummary ?? '').trim(),
         p_result_details: String(fields.resultDetails ?? '').trim(),
+        p_result_image: image || null,
       });
       if (error) throw error;
     },
@@ -214,6 +238,26 @@ export function createSupabaseRepository(client) {
     async reviewDiagnosticOrder(orderId) {
       const { error } = await client.rpc('review_diagnostic_order', {
         p_order_id: orderId,
+      });
+      if (error) throw error;
+    },
+
+    async createPrescription(encounterId, fields) {
+      const { data, error } = await client.rpc('create_prescription', {
+        p_encounter_id: encounterId,
+        p_medication: String(fields.medication ?? '').trim(),
+        p_dose: String(fields.dose ?? '').trim(),
+        p_frequency: String(fields.frequency ?? '').trim(),
+        p_duration: String(fields.duration ?? '').trim() || null,
+        p_notes: String(fields.notes ?? '').trim() || null,
+      });
+      if (error) throw error;
+      return data;
+    },
+
+    async cancelPrescription(prescriptionId) {
+      const { error } = await client.rpc('cancel_prescription', {
+        p_prescription_id: prescriptionId,
       });
       if (error) throw error;
     },

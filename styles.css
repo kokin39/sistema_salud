@@ -123,6 +123,12 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 .restricted-history { margin-top: 20px; }
 
 .work-grid, .queue-layout, .records-layout { display: grid; grid-template-columns: minmax(280px, 0.78fr) minmax(0, 1.55fr); gap: var(--gap); align-items: start; }
+.work-grid.reception-grid { grid-template-columns: minmax(320px, 1.2fr) minmax(0, 1fr) minmax(0, 1.15fr); }
+.work-grid.reception-grid .patient-form-panel { grid-column: 2 / -1; }
+.reception-search { margin-bottom: 4px; }
+.reception-search .text-input { min-height: 48px; padding: 10px 14px; font-size: 16px; }
+.search-caption { margin: 14px 0 10px; }
+.patient-list li.selected { background: var(--active); }
 .diagnostics-layout { display: grid; grid-template-columns: minmax(280px, .78fr) minmax(0, 1.55fr); gap: var(--gap); align-items: start; }
 .queue-layout { grid-template-columns: minmax(270px, .7fr) minmax(0, 1.7fr); }
 .records-layout { grid-template-columns: minmax(320px, .92fr) minmax(0, 1.4fr); }
@@ -224,6 +230,19 @@ textarea.text-input { min-height: 74px; resize: vertical; }
 .vitals-list dd { flex: none; font-weight: 500; font-variant-numeric: tabular-nums; }
 .vitals-list dd small { color: var(--muted); font-size: 11px; font-weight: 400; }
 .consult-history { margin-bottom: 16px; }
+.consultation-quick-actions { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 12px; }
+.study-result-card { margin-top: 16px; padding-top: 16px; border-top: 1px solid var(--rule); }
+.study-result-card:first-of-type { margin-top: 0; padding-top: 0; border-top: 0; }
+.study-result-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 10px; }
+.study-result-title { margin: 0; font-size: 14px; font-weight: 600; }
+.diagnostic-result-image-link { display: block; width: fit-content; }
+.diagnostic-result-image { display: block; max-width: 100%; max-height: 420px; margin-bottom: 10px; border: 1px solid var(--border); border-radius: 6px; background: #fff; object-fit: contain; }
+.diagnostic-result-image-preview { max-width: 240px; max-height: 170px; margin-top: 8px; border: 1px solid var(--border); border-radius: 6px; background: #fff; object-fit: contain; }
+.diagnostic-result-image-preview[hidden] { display: none; }
+.file-input { max-width: 100%; font-size: 13px; }
+.scan-clear { margin-top: 6px; }
+.diagnostic-result-form .study-order-disclosure { margin-top: 4px; }
+.diagnostic-result-form .study-order-disclosure > .field { margin-top: 10px; }
 .history-guidance { margin: -4px 0 8px; color: var(--muted); font-size: 12px; }
 .clinical-history { display: grid; }
 .clinical-history > li { border-top: 1px solid var(--rule); }
@@ -256,6 +275,13 @@ textarea.text-input { min-height: 74px; resize: vertical; }
 .diagnostic-filter[aria-pressed="true"] { border-bottom-color: var(--text); color: var(--text); font-weight: 500; }
 .diagnostic-filter-count { color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
 .diagnostics-list { display: grid; }
+.diagnostic-patient-group { margin-top: 14px; padding-top: 14px; border-top: 1px solid var(--rule); }
+.diagnostic-patient-group:first-of-type { margin-top: 0; padding-top: 0; border-top: 0; }
+.diagnostic-patient-head { display: flex; align-items: center; gap: 10px; margin-bottom: 4px; }
+.diagnostic-patient-copy { display: grid; min-width: 0; gap: 2px; }
+.diagnostic-patient-copy strong { overflow: hidden; font-size: 14px; font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
+.diagnostic-patient-copy small { overflow: hidden; color: var(--muted); font-size: 12px; text-overflow: ellipsis; white-space: nowrap; }
+.diagnostic-patient-group .diagnostics-list li:first-child .diagnostic-row { border-top: 0; }
 .diagnostic-row { display: flex; width: 100%; min-height: 76px; align-items: center; gap: 10px; padding: 10px 8px; border: 0; border-top: 1px solid var(--rule); background: transparent; text-align: left; }
 .diagnostic-row:hover { background: #f6f8f8; }
 .diagnostic-row.selected { background: var(--active); }
@@ -292,6 +318,8 @@ textarea.text-input { min-height: 74px; resize: vertical; }
 @media (max-width: 1100px) {
   :root { --sidebar-width: 206px; --pad: 22px; --gap: 18px; --card-pad: 17px; }
   .work-grid, .queue-layout, .records-layout, .diagnostics-layout { grid-template-columns: minmax(250px, .78fr) minmax(0, 1.35fr); }
+  .work-grid.reception-grid { grid-template-columns: minmax(280px, 1fr) minmax(0, 1.25fr); }
+  .work-grid.reception-grid .patient-search { grid-row: span 2; }
   .measurement-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 
@@ -310,8 +338,12 @@ textarea.text-input { min-height: 74px; resize: vertical; }
   .sheet { min-height: calc(100svh - 52px); border-right: 0; border-bottom: 0; border-left: 0; border-radius: 0; }
   .canvas { padding: 17px 18px 18px; }
   .work-grid, .queue-layout, .records-layout, .diagnostics-layout { grid-template-columns: minmax(0, 1fr); }
+  .work-grid.reception-grid { grid-template-columns: minmax(0, 1fr); }
+  .work-grid.reception-grid .patient-search { grid-row: auto; }
+  .work-grid.reception-grid .patient-form-panel { grid-column: auto; }
   .patient-search { order: 0; }
   .patient-detail { order: 1; }
+  .history-panel { order: 2; }
   .queue-panel { order: 0; }
   .work-panel { order: 1; }
   .records-panel { order: 0; }
