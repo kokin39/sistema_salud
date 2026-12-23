@@ -21,6 +21,7 @@ import {
   validatePrescription,
   validateTriage,
 } from './domain.mjs';
+import { aiAssist, aiEnabled } from './ai-client.mjs';
 import {
   isSupabaseConfigured,
   supabase,
@@ -39,6 +40,8 @@ const state = {
   dataLoading: false,
   connectionError: '',
   loginError: '',
+  ai: {},
+  assistantQuery: '',
 };
 if (supabase) {
   supabase.auth.onAuthStateChange((event, session) => {
@@ -209,6 +212,155 @@ function renderLogin() {
         <p class="auth-safety-note">No ingreses datos reales de pacientes en esta versión de desarrollo.</p>
       </section>
     </main>`;
+}
+
+function aiJob(key) {
+  return state.ai[key] ?? { status: 'idle', text: '', error: '' };
+}
+
+function aiBusy(key) {
+  return aiJob(key).status === 'loading';
+}
+
+async function runAiTask(key, task, payload) {
+  state.ai[key] = { status: 'loading', text: '', error: '' };
+  renderShell();
+  try {
+    const text = await aiAssist(task, payload);
+    state.ai[key] = { status: 'done', text, error: '' };
+  } catch (error) {
+    state.ai[key] = { status: 'error', text: '', error: error?.message ?? 'No se pudo contactar con la IA.' };
+  }
+  renderShell();
+}
+
+function aiInline(text) {
+  return escapeHtml(text)
+    .replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>')
+    .replace(/`(.+?)`/g, '<code>$1</code>');
+}
+
+function formatAiText(text) {
+  const lines = String(text ?? '').split(/\r?\n/);
+  let html = '';
+  let inList = false;
+  for (const raw of lines) {
+    const line = raw.trim();
+    if (!line) {
+      if (inList) { html += '</ul>'; inList = false; }
+      continue;
+    }
+    const bullet = line.match(/^[-•*]\s+(.*)$/);
+    if (bullet) {
+      if (!inList) { html += '<ul>'; inList = true; }
+      html += `<li>${aiInline(bullet[1])}</li>`;
+      continue;
+    }
+    if (inList) { html += '</ul>'; inList = false; }
+    if (/^#{1,4}\s+/.test(line)) html += `<h4>${aiInline(line.replace(/^#{1,4}\s+/, ''))}</h4>`;
+    else html += `<p>${aiInline(line)}</p>`;
+  }
+  if (inList) html += '</ul>';
+  return html;
+}
+
+function aiResultBlock(key, label) {
+  const job = aiJob(key);
+  if (job.status === 'loading') {
+    return '<div class="ai-result ai-loading" role="status"><span class="ai-spinner" aria-hidden="true"></span>Generando con IA… puede tardar unos segundos.</div>';
+  }
+  if (job.status === 'error') {
+    return `<div class="ai-result ai-failure" role="alert"><strong>No se pudo generar.</strong>${escapeHtml(job.error)}</div>`;
+  }
+  if (job.status !== 'done' || !job.text) return '';
+  return `<div class="ai-result">
+    <div class="subsection-heading"><h4>${escapeHtml(label)}</h4><span>Sugerido por IA · revísalo antes de usar</span></div>
+    <div class="ai-result-text">${formatAiText(job.text)}</div>
+  </div>`;
+}
+
+function historySummaryPayload(patient) {
+  const visits = closedForPatient(patient.id).map((encounter) => ({
+    fecha: formatDate(encounter.closedAt ?? encounter.arrivedAt),
+    motivo: encounter.triage?.reason ?? '',
+    signos_vitales: encounter.triage
+      ? {
+        temperatura_c: encounter.triage.temperature,
+        presion_mmhg: `${encounter.triage.systolic}/${encounter.triage.diastolic}`,
+        pulso_lpm: encounter.triage.pulse,
+        saturacion_pct: encounter.triage.oxygen,
+        peso_kg: encounter.triage.weight,
+        talla_cm: encounter.triage.height,
+      }
+      : null,
+    notas: encounter.notes ?? '',
+    plan: encounter.plan ?? '',
+    estudios: state.diagnosticOrders
+      .filter((order) => order.encounterId === encounter.id)
+      .map((order) => ({ estudio: order.studyName, estado: order.status })),
+    prescripciones: state.prescriptions
+      .filter((item) => item.encounterId === encounter.id)
+      .map((item) => `${item.medication} — ${item.dose}, ${item.frequency}`),
+  }));
+  return {
+    paciente: {
+      nombre: patient.name,
+      edad: patientAge(patient.birthDate),
+      documento: patient.document,
+    },
+    visitas_previas: visits,
+  };
+}
+
+function medicineWarningsPayload(patientId) {
+  const patient = state.patients.find((item) => item.id === patientId);
+  const encounterIds = new Set(
+    state.encounters.filter((encounter) => encounter.patientId === patientId).map((encounter) => encounter.id),
+  );
+  const active = state.prescriptions.filter(
+    (item) => encounterIds.has(item.encounterId) && item.status === 'active',
+  );
+  return {
+    paciente: patient
+      ? { nombre: patient.name, edad: patientAge(patient.birthDate), sexo: patient.sex || 'no indicado' }
+      : { nombre: 'ficha no disponible' },
+    medicinas_activas: active.map((item) => ({
+      medicina: item.medication,
+      dosis: item.dose,
+      frecuencia: item.frequency,
+      duracion: item.duration || 'no indicada',
+      indicaciones: item.notes || '',
+    })),
+  };
+}
+
+async function askReceptionAssistant() {
+  const question = String(state.assistantQuery ?? '').trim();
+  if (question.length < 3) {
+    state.toast = 'Escribe una pregunta para el asistente de recepción.';
+    renderShell();
+    return;
+  }
+  const query = state.search.trim().toLocaleLowerCase('es');
+  const matches = (query
+    ? state.patients.filter((patient) =>
+      `${patient.name} ${patient.document}`.toLocaleLowerCase('es').includes(query),
+    )
+    : []
+  ).slice(0, 8).map((patient) => {
+    const open = findOpenEncounter(patient.id, state.encounters);
+    return {
+      nombre: patient.name,
+      documento: patient.document,
+      edad: patientAge(patient.birthDate),
+      estado: open ? (open.status === 'triage' ? 'En triaje' : 'En consulta') : 'Sin atención abierta',
+    };
+  });
+  await runAiTask('reception', 'reception-assist', {
+    pregunta: question,
+    busqueda_activa: state.search || '(sin búsqueda activa)',
+    coincidencias: matches,
+  });
 }
 
 function renderShell() {
@@ -427,6 +579,16 @@ function renderReception() {
         <div style="text-align: center;">
           <button class="button button-primary" style="width: 100%;" data-action="new-patient">Crear una ficha nueva</button>
         </div>
+        ${renderReceptionAssistant((query ? patients.slice(0, 8) : []).map((patient) => {
+    const open = findOpenEncounter(patient.id, state.encounters);
+    return {
+      id: patient.id,
+      name: patient.name,
+      document: patient.document,
+      age: patientAge(patient.birthDate),
+      open: open ? (open.status === 'triage' ? 'En triaje' : 'En consulta') : '',
+    };
+  }))}
       </section>
       ${state.showPatientForm
     ? `<section class="panel patient-detail patient-form-panel" aria-labelledby="patient-detail-title">${renderPatientForm()}</section>`
@@ -434,6 +596,44 @@ function renderReception() {
       ? `<section class="panel patient-detail" aria-labelledby="patient-detail-title">${renderPatientProfile(selected, openEncounter)}</section>
          <section class="panel history-panel" aria-labelledby="history-title">${renderPatientHistory(selected)}</section>`
       : ''}
+    </div>`;
+}
+
+function renderReceptionAssistant(matches) {
+  const job = aiJob('reception');
+  const busy = job.status === 'loading';
+  const disabled = !aiEnabled() || busy;
+  return `
+    <div class="ai-assist" aria-labelledby="assistant-title">
+      <div class="subsection-heading">
+        <h3 id="assistant-title">Asistente de recepción</h3>
+        <span>IA · sugerencias, no diagnósticos</span>
+      </div>
+      ${aiEnabled() ? `
+        <form id="assistant-form" class="assistant-form">
+          <input class="text-input" name="question" type="text" autocomplete="off" maxlength="300"
+            value="${escapeHtml(state.assistantQuery)}"
+            placeholder="Ej.: ¿cómo registro la llegada de un paciente?"
+            aria-label="Pregunta para el asistente de recepción">
+          <button class="button button-secondary" type="submit" ${disabled ? 'disabled' : ''}>
+            ${busy ? 'Consultando…' : 'Preguntar'}
+          </button>
+        </form>
+      ` : `
+        <p class="list-caption">La IA está disponible solo en modo Supabase con la función <code>ai-assist</code> desplegada.</p>
+      `}
+      ${job.status === 'done' && matches.length ? `
+        <div class="ai-matches">
+          <p class="list-caption">Coincidencias de la búsqueda activa:</p>
+          ${matches.map((patient) => `
+            <button type="button" class="ai-match" data-action="select-patient" data-patient-id="${patient.id}">
+              <strong>${escapeHtml(patient.name)}</strong>
+              <small>${escapeHtml(patient.document)} · ${patient.age} años${patient.open ? ` · ${escapeHtml(patient.open)}` : ''}</small>
+            </button>
+          `).join('')}
+        </div>
+      ` : ''}
+      ${aiResultBlock('reception', 'Respuesta del asistente')}
     </div>`;
 }
 
@@ -702,6 +902,15 @@ function renderPrescriptionSection(encounter) {
         <span>${list.length} ${list.length === 1 ? 'medicina' : 'medicinas'}</span>
       </div>
       <p class="history-guidance">Registra las medicinas que el personal médico indicará al paciente. La aplicación no sugiere dosis ni tratamientos.</p>
+      ${aiEnabled() && list.some((item) => item.status === 'active') ? `
+        <div class="ai-actions">
+          <button class="button button-secondary" type="button" data-action="ai-medicine-warnings" data-patient-id="${escapeHtml(patientFor(encounter)?.id ?? '')}" ${aiBusy('warnings') ? 'disabled' : ''}>
+            ${aiBusy('warnings') ? 'Revisando…' : 'Avisos preventivos con IA'}
+          </button>
+          <span class="field-hint">Solo alertas de apoyo; nunca reemplazan al profesional.</span>
+        </div>
+        ${aiResultBlock('warnings', 'Avisos preventivos')}
+      ` : ''}
       ${list.length
       ? `<ul class="prescription-list">${list.map((item) => renderPrescriptionItem(item)).join('')}</ul>`
       : '<p class="empty-inline">Todavía no hay medicinas prescritas en esta atención.</p>'}
@@ -834,6 +1043,15 @@ function renderClinicalHistoryScreen() {
           <span>${history.length} ${history.length === 1 ? 'visita' : 'visitas'}</span>
         </div>
         <p class="history-guidance">Revisa las mediciones, notas, planes y estudios registrados en visitas anteriores.</p>
+        ${aiEnabled() && history.length ? `
+          <div class="ai-actions">
+            <button class="button button-secondary" type="button" data-action="ai-history-summary" data-patient-id="${escapeHtml(patient.id)}" ${aiBusy('history') ? 'disabled' : ''}>
+              ${aiBusy('history') ? 'Resumiendo…' : 'Resumir historia con IA'}
+            </button>
+            <span class="field-hint">La IA solo resume lo ya registrado; no genera diagnósticos.</span>
+          </div>
+          ${aiResultBlock('history', 'Resumen de la historia clínica')}
+        ` : ''}
         ${renderClinicalHistory(history)}
       </section>
       <p class="diagnostic-safety-note" role="note">Entorno de desarrollo con información ficticia. Estos datos no tienen validez clínica.</p>
@@ -885,9 +1103,20 @@ function renderStudyResultsScreen() {
 
 function renderResultImage(order) {
   if (!order.resultImage) return '';
-  return `<a class="diagnostic-result-image-link" href="${escapeHtml(order.resultImage)}" target="_blank" rel="noreferrer">
-    <img class="diagnostic-result-image" src="${escapeHtml(order.resultImage)}" alt="Resultado escaneado de ${escapeHtml(order.studyName)}">
-  </a>`;
+  const key = `ocr:${order.id}`;
+  return `
+    <a class="diagnostic-result-image-link" href="${escapeHtml(order.resultImage)}" target="_blank" rel="noreferrer">
+      <img class="diagnostic-result-image" src="${escapeHtml(order.resultImage)}" alt="Resultado escaneado de ${escapeHtml(order.studyName)}">
+    </a>
+    ${aiEnabled() ? `
+      <div class="ai-actions">
+        <button class="button button-secondary" type="button" data-action="ai-ocr-result" data-order-id="${escapeHtml(order.id)}" ${aiBusy(key) ? 'disabled' : ''}>
+          ${aiBusy(key) ? 'Extrayendo texto…' : 'Extraer texto con IA'}
+        </button>
+        <span class="field-hint">OCR de apoyo: verifica el texto contra el documento original.</span>
+      </div>
+      ${aiResultBlock(key, 'Texto extraído del resultado')}
+    ` : ''}`;
 }
 
 function renderStudyResultCard(order) {
@@ -1652,6 +1881,25 @@ root.addEventListener('click', async (event) => {
     state.showPatientForm = false;
     navigate('reception');
   }
+  if (action === 'ai-history-summary') {
+    const patient = state.patients.find((item) => item.id === button.dataset.patientId);
+    if (!patient) return;
+    await runAiTask('history', 'history-summary', historySummaryPayload(patient));
+  }
+  if (action === 'ai-medicine-warnings') {
+    const patientId = button.dataset.patientId;
+    if (!patientId) return;
+    await runAiTask('warnings', 'medicine-warnings', medicineWarningsPayload(patientId));
+  }
+  if (action === 'ai-ocr-result') {
+    const order = state.diagnosticOrders.find((item) => item.id === button.dataset.orderId);
+    if (!order?.resultImage) return;
+    await runAiTask(`ocr:${order.id}`, 'ocr-result', {
+      studyName: order.studyName,
+      patientName: patientFor(encounterById(order.encounterId))?.name ?? '',
+      imageDataUrl: order.resultImage,
+    });
+  }
 });
 
 root.addEventListener('submit', async (event) => {
@@ -1681,10 +1929,15 @@ root.addEventListener('submit', async (event) => {
     return;
   }
 
+  if (form.id === 'assistant-form') {
+    state.assistantQuery = String(new FormData(form).get('question') ?? '').trim();
+    await askReceptionAssistant();
+    return;
+  }
+
   if (form.id === 'search-form') {
     state.search = String(new FormData(form).get('query') ?? '').trim();
-    renderShell();
-    document.querySelector('#patient-query')?.focus();
+    renderShell();    document.querySelector('#patient-query')?.focus();
     return;
   }
 
@@ -1907,6 +2160,9 @@ root.addEventListener('keydown', (event) => {
 root.addEventListener('input', (event) => {
   if (event.target.matches('#patient-document')) {
     event.target.value = event.target.value.replace(/\D/g, '').slice(0, 8);
+  }
+  if (event.target.name === 'question') {
+    state.assistantQuery = event.target.value;
   }
   if (event.target.id === 'patient-query') {
     const caret = event.target.selectionStart ?? event.target.value.length;

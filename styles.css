@@ -313,6 +313,35 @@ textarea.text-input { min-height: 74px; resize: vertical; }
 .clinical-study-history { grid-column: 1 / -1; }
 .clinical-study-history h4 { margin: 0 0 5px; color: var(--muted); font-size: 12px; font-weight: 500; }
 
+.ai-assist { margin-top: 16px; padding-top: 14px; border-top: 1px solid var(--rule); }
+.ai-assist .subsection-heading h4 { font-size: 13px; font-weight: 600; }
+.ai-assist .subsection-heading span { color: var(--muted); font-size: 11px; }
+.assistant-form { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; align-items: center; }
+.assistant-form .text-input { min-width: 0; }
+.ai-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin: 10px 0 4px; }
+.ai-actions .field-hint { flex: 1 1 200px; margin: 0; }
+.ai-result { margin-top: 12px; padding: 12px 14px; border: 1px solid var(--rule); border-radius: 8px; background: #fbfbfc; }
+.ai-result .subsection-heading { margin-bottom: 6px; }
+.ai-result .subsection-heading h4 { font-size: 13px; font-weight: 600; }
+.ai-result .subsection-heading span { color: var(--muted); font-size: 11px; }
+.ai-result-text { font-size: 13px; line-height: 1.55; }
+.ai-result-text p { margin: 0 0 6px; }
+.ai-result-text p:last-child { margin-bottom: 0; }
+.ai-result-text ul { margin: 0 0 6px; padding-left: 18px; }
+.ai-result-text li { margin-bottom: 3px; }
+.ai-result-text h4 { margin: 8px 0 4px; font-size: 12.5px; font-weight: 600; text-transform: uppercase; letter-spacing: .03em; color: var(--muted); }
+.ai-result-text code { padding: 1px 4px; border-radius: 4px; background: #eceef1; font-size: 12px; }
+.ai-loading { display: flex; align-items: center; gap: 9px; color: var(--muted); font-size: 13px; }
+.ai-spinner { width: 14px; height: 14px; flex: 0 0 auto; border: 2px solid var(--rule); border-top-color: var(--accent); border-radius: 50%; animation: ai-spin .8s linear infinite; }
+@keyframes ai-spin { to { transform: rotate(360deg); } }
+.ai-failure { border-color: #e6b3b3; background: #fdf6f6; color: #8c2f2f; font-size: 13px; }
+.ai-failure strong { display: block; margin-bottom: 2px; }
+.ai-matches { display: grid; gap: 6px; margin-top: 10px; }
+.ai-matches .list-caption { margin: 0; }
+.ai-match { display: grid; gap: 1px; width: 100%; padding: 7px 10px; border: 1px solid var(--rule); border-radius: 6px; background: #fff; text-align: left; font-size: 13px; cursor: pointer; }
+.ai-match:hover { border-color: var(--accent); background: #f6f9ff; }
+.ai-match small { color: var(--muted); font-size: 11.5px; }
+
 .menu-toggle, .sidebar-backdrop { display: none; }
 
 @media (max-width: 1100px) {

@@ -61,6 +61,33 @@ Con la app configurada, recepción no puede leer notas ni planes; triaje y médi
 
 No se ha enlazado ni desplegado un proyecto remoto. No introduzcas datos reales ni publiques esta aplicación.
 
+## Asistente de IA (opcional)
+
+La app puede conectar un modelo de IA a través de la Supabase Edge Function `supabase/functions/ai-assist/index.ts`. La clave del proveedor vive **solo en los secretos de Supabase**: el navegador envía la tarea y el contexto, y recibe una sugerencia que el personal debe revisar.
+
+- **Asistente de recepción** (columna de búsqueda): responde dudas sobre el flujo de la aplicación y ayuda a localizar fichas con la lista de coincidencias activa.
+- **Resumen de historia clínica** (pantalla «Historia clínica»): resume las visitas previas del paciente en viñetas.
+- **Avisos preventivos de medicinas** (sección de prescripción en Consulta): alertas de apoyo sobre las medicinas activas; nunca recomienda dosis ni cambia tratamientos.
+- **OCR del resultado escaneado** (junto a la imagen en Resultados): extrae el texto visible del documento fotografiado.
+
+Activación:
+
+1. Despliega la función: `supabase functions deploy ai-assist` (o pega el archivo en Dashboard → Edge Functions → `ai-assist`).
+2. Define el secreto obligatorio `AI_API_KEY` y, si aplica, `AI_BASE_URL` (por defecto `https://api.openai.com/v1`) y `AI_MODEL` (por defecto `gpt-4o-mini`) en Dashboard → Edge Functions → Secrets. Configuración **probada** con Google AI Studio:
+
+   ```sh
+   supabase secrets set \
+     AI_API_KEY="tu-clave-de-aistudio.google.com/apikey" \
+     AI_BASE_URL="https://generativelanguage.googleapis.com/v1beta/openai" \
+     AI_MODEL="gemini-3.5-flash-lite" \
+     --project-ref hhqqovcnabculqdoqsct
+   ```
+
+   Los secretos tardan ~1 minuto en propagarse. Verifica la lista de modelos vigentes en la documentación del proveedor: los modelos obsoletos devuelven `404` (por ejemplo, `gemini-2.5-flash` ya no está disponible para cuentas nuevas).
+3. La app muestra los botones de IA solo en modo Supabase; si la función no está desplegada o falta la clave, se muestra un mensaje claro en lugar de fallar en silencio.
+
+Reglas de uso: la IA **propone, no decide** — nada se guarda automáticamente, todo resultado está marcado como «revísalo antes de usar», y los prompts prohíben diagnósticos, dosis y tratamientos. Solo funciona en modo Supabase autenticado; en modo demostración no hay IA. Usa proveedores compatibles con OpenAI y no envíes datos de pacientes reales (este es un entorno de desarrollo con datos ficticios).
+
 ## Alcance y seguridad
 
 - Los nombres, documentos, fechas, antecedentes y mediciones precargados son ficticios.
