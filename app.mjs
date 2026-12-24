@@ -1983,6 +1983,8 @@ root.addEventListener('click', async (event) => {
     const encounter = encounterById(button.dataset.encounterId);
     if (!form || !encounter) return;
     const fields = Object.fromEntries(new FormData(form));
+    const errors = validateConsultation(fields);
+    if (!showFormErrors(form, errors, 'consult-form-message')) return;
     if (state.mode === 'supabase') {
       button.disabled = true;
       try {
@@ -1990,6 +1992,7 @@ root.addEventListener('click', async (event) => {
         await refreshRemoteWorkspace();
         state.toast = 'Nota y plan guardados en Supabase.';
         renderShell();
+        alert('Nota y plan guardados correctamente.');
       } catch (error) {
         showActionError(form, error);
       } finally {
@@ -2001,6 +2004,7 @@ root.addEventListener('click', async (event) => {
     Object.assign(encounter, updated);
     state.toast = 'Nota y plan guardados en memoria para esta sesión.';
     renderShell();
+    alert('Nota y plan guardados correctamente.');
   }
   if (action === 'cancel-prescription') {
     const prescription = state.prescriptions.find((item) => item.id === button.dataset.prescriptionId);
@@ -2331,6 +2335,7 @@ root.addEventListener('submit', async (event) => {
         await refreshRemoteWorkspace();
         state.selectedRecordId = encounter.id;
         state.toast = 'Atención cerrada y guardada en Supabase.';
+        alert('Nota y plan guardados correctamente.');
         navigate('records', { preserveToast: true });
       } catch (error) {
         showActionError(form, error);
@@ -2342,6 +2347,7 @@ root.addEventListener('submit', async (event) => {
     Object.assign(encounter, closeEncounter(encounter, fields));
     state.selectedRecordId = encounter.id;
     state.toast = 'Atención cerrada y añadida al historial de esta sesión.';
+    alert('Nota y plan guardados correctamente.');
     navigate('records', { preserveToast: true });
   }
 });
