@@ -47,6 +47,8 @@ const state = {
   loginError: '',
   ai: {},
   assistantQuery: '',
+  showStudyOrder: false,
+  showPrescriptionForm: false,
 };
 if (supabase) {
   supabase.auth.onAuthStateChange((event, session) => {
@@ -62,6 +64,8 @@ if (supabase) {
       state.showPatientForm = false;
       state.showClinicalHistory = false;
       state.showStudyResults = false;
+      state.showStudyOrder = false;
+      state.showPrescriptionForm = false;
       state.authLoading = false;
       state.dataLoading = false;
       state.connectionError = '';
@@ -590,6 +594,8 @@ function renderPage() {
   if (state.page === 'consultation') {
     if (state.showClinicalHistory) return renderClinicalHistoryScreen();
     if (state.showStudyResults) return renderStudyResultsScreen();
+    if (state.showStudyOrder) return renderStudyOrderScreen();
+    if (state.showPrescriptionForm) return renderPrescriptionFormScreen();
     return renderConsultation();
   }
   if (state.page === 'diagnostics') return renderDiagnostics();
@@ -996,6 +1002,8 @@ function renderConsultationForm(encounter) {
         <div class="consultation-quick-actions">
           <button class="button button-secondary" type="button" data-action="open-clinical-history">Historia clínica</button>
           <button class="button button-secondary" type="button" data-action="open-study-results">Resultados de estudios</button>
+          ${canOrderDiagnosticStudies() ? `<button class="button button-secondary" type="button" data-action="open-study-order">Solicitar estudio</button>` : ''}
+          ${canPrescribeMedicines() ? `<button class="button button-secondary" type="button" data-action="open-prescription-form">Prescribir medicina</button>` : ''}
         </div>
       </div>
       ${encounter.triage
@@ -1127,7 +1135,7 @@ function renderPrescriptionSection(encounter) {
         <h3 id="prescription-title">Prescripción de medicinas</h3>
         <span>${list.length} ${list.length === 1 ? 'medicina' : 'medicinas'}</span>
       </div>
-      <p class="history-guidance">Registra las medicinas que el personal médico indicará al paciente. La aplicación no sugiere dosis ni tratamientos.</p>
+      <p class="history-guidance">Medicinas prescritas en esta atención. Para agregar nuevas medicinas, haz clic en el botón superior "Prescribir medicina".</p>
       ${aiEnabled() && list.some((item) => item.status === 'active') ? `
         <div class="ai-actions">
           <button class="button button-secondary" type="button" data-action="ai-medicine-warnings" data-patient-id="${escapeHtml(patientFor(encounter)?.id ?? '')}" ${aiBusy('warnings') ? 'disabled' : ''}>
@@ -1140,42 +1148,6 @@ function renderPrescriptionSection(encounter) {
       ${list.length
       ? `<ul class="prescription-list">${list.map((item) => renderPrescriptionItem(item)).join('')}</ul>`
       : '<p class="empty-inline">Todavía no hay medicinas prescritas en esta atención.</p>'}
-      <form class="stack-form prescription-form" id="prescription-form" data-encounter-id="${escapeHtml(encounter.id)}" novalidate>
-        <div class="field-grid">
-          <div class="field">
-            <label for="prescription-medication">Medicina</label>
-            <input class="text-input" id="prescription-medication" name="medication" maxlength="120" placeholder="Ej. Paracetamol 500 mg" required aria-describedby="prescription-medication-error">
-            <span class="field-error" id="prescription-medication-error" data-error-for="medication"></span>
-          </div>
-          <div class="field">
-            <label for="prescription-dose">Dosis</label>
-            <input class="text-input" id="prescription-dose" name="dose" maxlength="80" placeholder="Ej. 1 comprimido" required aria-describedby="prescription-dose-error">
-            <span class="field-error" id="prescription-dose-error" data-error-for="dose"></span>
-          </div>
-        </div>
-        <div class="field-grid">
-          <div class="field">
-            <label for="prescription-frequency">Frecuencia</label>
-            <input class="text-input" id="prescription-frequency" name="frequency" maxlength="80" placeholder="Ej. cada 8 horas" required aria-describedby="prescription-frequency-error">
-            <span class="field-error" id="prescription-frequency-error" data-error-for="frequency"></span>
-          </div>
-          <div class="field">
-            <label for="prescription-duration">Duración</label>
-            <input class="text-input" id="prescription-duration" name="duration" maxlength="120" placeholder="Ej. 5 días" aria-describedby="prescription-duration-error">
-            <span class="field-error" id="prescription-duration-error" data-error-for="duration"></span>
-          </div>
-        </div>
-        <div class="field">
-          <label for="prescription-notes">Indicaciones para el paciente (opcional)</label>
-          <textarea class="text-input" id="prescription-notes" name="notes" rows="2" maxlength="500" aria-describedby="prescription-notes-hint prescription-notes-error"></textarea>
-          <span class="field-hint" id="prescription-notes-hint">Ej. tomar con alimentos. Sin sugerencias automáticas.</span>
-          <span class="field-error" id="prescription-notes-error" data-error-for="notes"></span>
-        </div>
-        <p class="form-message" id="prescription-message" role="alert"></p>
-        <div class="form-actions">
-          <button class="button button-primary" type="submit">Prescribir medicina</button>
-        </div>
-      </form>
     </section>`;
 }
 
@@ -1327,6 +1299,140 @@ function renderStudyResultsScreen() {
     </section>`;
 }
 
+function renderStudyOrderScreen() {
+  const encounter = encounterById(state.selectedEncounterId);
+  const patient = encounter ? patientFor(encounter) : null;
+  if (!patient || !encounter) {
+    return `
+      <section class="panel" aria-labelledby="study-order-title">
+        <div class="work-heading">
+          <div><p class="eyebrow-text">Solicitar estudio</p><h2 id="study-order-title">Sin paciente en consulta</h2></div>
+          <button class="button button-secondary" type="button" data-action="close-study-order">Volver a la consulta</button>
+        </div>
+        <div class="empty-state"><p>Selecciona una atención en la cola de consulta para solicitar estudios.</p></div>
+      </section>`;
+  }
+  return `
+    <section class="panel study-order-screen" aria-labelledby="study-order-title">
+      <div class="work-heading">
+        <div>
+          <p class="eyebrow-text">Solicitud de estudios</p>
+          <h2 id="study-order-title">${escapeHtml(patient.name)}</h2>
+          <p class="work-subtitle">${state.mode === 'supabase' ? 'Documento' : 'DNI demo'} · ${escapeHtml(patient.document)} · ${patientAge(patient.birthDate)}</p>
+        </div>
+        <button class="button button-secondary" type="button" data-action="close-study-order">Volver a la consulta</button>
+      </div>
+      <section class="consult-history" aria-labelledby="study-order-form-title">
+        <div class="subsection-heading">
+          <h3 id="study-order-form-title">Nuevo estudio de laboratorio o imágenes</h3>
+        </div>
+        <p class="history-guidance">Selecciona el estudio y registra la indicación y prioridad clínica.</p>
+        <form class="stack-form study-order-form" id="diagnostic-order-form" data-encounter-id="${escapeHtml(encounter.id)}" novalidate>
+          <div class="field">
+            <label for="diagnostic-study-code">Estudio</label>
+            <select class="text-input" id="diagnostic-study-code" name="studyCode" required aria-describedby="diagnostic-study-code-error">
+              <optgroup label="Laboratorio">
+                ${DIAGNOSTIC_STUDIES.filter((study) => study.category === 'laboratory').map((study) => `<option value="${study.code}">${study.label}</option>`).join('')}
+              </optgroup>
+              <optgroup label="Imágenes">
+                ${DIAGNOSTIC_STUDIES.filter((study) => study.category === 'imaging').map((study) => `<option value="${study.code}">${study.label}</option>`).join('')}
+              </optgroup>
+            </select>
+            <span class="field-error" id="diagnostic-study-code-error" data-error-for="studyCode"></span>
+          </div>
+          <div class="field">
+            <label for="diagnostic-indication">Indicación registrada por el médico</label>
+            <textarea class="text-input" id="diagnostic-indication" name="indication" rows="3" maxlength="1000" required aria-describedby="diagnostic-indication-hint diagnostic-indication-error"></textarea>
+            <span class="field-hint" id="diagnostic-indication-hint">La app no recomienda estudios ni interpreta resultados.</span>
+            <span class="field-error" id="diagnostic-indication-error" data-error-for="indication"></span>
+          </div>
+          <div class="field">
+            <label for="diagnostic-priority">Prioridad definida por el médico</label>
+            <select class="text-input" id="diagnostic-priority" name="priority" required aria-describedby="diagnostic-priority-error">
+              <option value="routine">Habitual</option>
+              <option value="urgent">Prioritaria</option>
+            </select>
+            <span class="field-error" id="diagnostic-priority-error" data-error-for="priority"></span>
+          </div>
+          <p class="form-message" id="diagnostic-order-message" role="alert"></p>
+          <div class="form-actions"><button class="button button-primary" type="submit">Guardar solicitud y volver</button></div>
+        </form>
+      </section>
+      <p class="diagnostic-safety-note" role="note">Entorno de desarrollo con información ficticia. La aplicación no recomienda estudios ni interpreta resultados.</p>
+    </section>`;
+}
+
+function renderPrescriptionFormScreen() {
+  const encounter = encounterById(state.selectedEncounterId);
+  const patient = encounter ? patientFor(encounter) : null;
+  if (!patient || !encounter) {
+    return `
+      <section class="panel" aria-labelledby="prescription-form-title">
+        <div class="work-heading">
+          <div><p class="eyebrow-text">Prescripción de medicinas</p><h2 id="prescription-form-title">Sin paciente en consulta</h2></div>
+          <button class="button button-secondary" type="button" data-action="close-prescription-form">Volver a la consulta</button>
+        </div>
+        <div class="empty-state"><p>Selecciona una atención en la cola de consulta para prescribir medicinas.</p></div>
+      </section>`;
+  }
+  const list = prescriptionsForEncounter(encounter.id);
+  return `
+    <section class="panel prescription-screen" aria-labelledby="prescription-form-title">
+      <div class="work-heading">
+        <div>
+          <p class="eyebrow-text">Prescripción de medicinas</p>
+          <h2 id="prescription-form-title">${escapeHtml(patient.name)}</h2>
+          <p class="work-subtitle">${state.mode === 'supabase' ? 'Documento' : 'DNI demo'} · ${escapeHtml(patient.document)} · ${patientAge(patient.birthDate)}</p>
+        </div>
+        <button class="button button-secondary" type="button" data-action="close-prescription-form">Volver a la consulta</button>
+      </div>
+      <section class="consult-history" aria-labelledby="prescription-list-title">
+        <div class="subsection-heading">
+          <h3 id="prescription-list-title">Medicinas prescritas en esta atención</h3>
+          <span>${list.length} ${list.length === 1 ? 'medicina' : 'medicinas'}</span>
+        </div>
+        <p class="history-guidance">Registra las medicinas que el personal médico indicará al paciente. La aplicación no sugiere dosis ni tratamientos.</p>
+        ${list.length
+      ? `<ul class="prescription-list">${list.map((item) => renderPrescriptionItem(item)).join('')}</ul>`
+      : '<p class="empty-inline">Todavía no hay medicinas prescritas en esta atención.</p>'}
+        <form class="stack-form prescription-form" id="prescription-form" data-encounter-id="${escapeHtml(encounter.id)}" novalidate>
+          <div class="field-grid">
+            <div class="field">
+              <label for="prescription-medication">Medicina</label>
+              <input class="text-input" id="prescription-medication" name="medication" maxlength="120" placeholder="Ej. Paracetamol 500 mg" required aria-describedby="prescription-medication-error">
+              <span class="field-error" id="prescription-medication-error" data-error-for="medication"></span>
+            </div>
+            <div class="field">
+              <label for="prescription-dose">Dosis</label>
+              <input class="text-input" id="prescription-dose" name="dose" maxlength="80" placeholder="Ej. 1 comprimido" required aria-describedby="prescription-dose-error">
+              <span class="field-error" id="prescription-dose-error" data-error-for="dose"></span>
+            </div>
+          </div>
+          <div class="field-grid">
+            <div class="field">
+              <label for="prescription-frequency">Frecuencia</label>
+              <input class="text-input" id="prescription-frequency" name="frequency" maxlength="80" placeholder="Ej. cada 8 horas" required aria-describedby="prescription-frequency-error">
+              <span class="field-error" id="prescription-frequency-error" data-error-for="frequency"></span>
+            </div>
+            <div class="field">
+              <label for="prescription-duration">Duración</label>
+              <input class="text-input" id="prescription-duration" name="duration" maxlength="120" placeholder="Ej. 5 días" aria-describedby="prescription-duration-error">
+              <span class="field-error" id="prescription-duration-error" data-error-for="duration"></span>
+            </div>
+          </div>
+          <div class="field">
+            <label for="prescription-notes">Indicaciones adicionales</label>
+            <input class="text-input" id="prescription-notes" name="notes" maxlength="500" placeholder="Ej. Tomar con alimentos" aria-describedby="prescription-notes-error">
+            <span class="field-error" id="prescription-notes-error" data-error-for="notes"></span>
+          </div>
+          <p class="form-message" id="prescription-form-message" role="alert"></p>
+          <div class="form-actions"><button class="button button-primary" type="submit">Guardar prescripción y volver</button></div>
+        </form>
+      </section>
+      <p class="diagnostic-safety-note" role="note">Entorno de desarrollo con información ficticia. La aplicación no sugiere dosis ni tratamientos.</p>
+    </section>`;
+}
+
 function renderResultImage(order) {
   if (!order.resultImage) return '';
   const key = `ocr:${order.id}`;
@@ -1434,40 +1540,6 @@ function renderEncounterDiagnosticSection(encounter) {
         <span>${orders.length} ${orders.length === 1 ? 'estudio' : 'estudios'}</span>
       </header>
       ${renderStudyHistory(encounter.id)}
-      ${canOrderDiagnosticStudies() ? `
-        <details class="study-order-disclosure">
-          <summary>Solicitar estudio</summary>
-          <form class="stack-form study-order-form" id="diagnostic-order-form" data-encounter-id="${escapeHtml(encounter.id)}" novalidate>
-            <div class="field">
-              <label for="diagnostic-study-code">Estudio</label>
-              <select class="text-input" id="diagnostic-study-code" name="studyCode" required aria-describedby="diagnostic-study-code-error">
-                <optgroup label="Laboratorio">
-                  ${DIAGNOSTIC_STUDIES.filter((study) => study.category === 'laboratory').map((study) => `<option value="${study.code}">${study.label}</option>`).join('')}
-                </optgroup>
-                <optgroup label="Imágenes">
-                  ${DIAGNOSTIC_STUDIES.filter((study) => study.category === 'imaging').map((study) => `<option value="${study.code}">${study.label}</option>`).join('')}
-                </optgroup>
-              </select>
-              <span class="field-error" id="diagnostic-study-code-error" data-error-for="studyCode"></span>
-            </div>
-            <div class="field">
-              <label for="diagnostic-indication">Indicación registrada por el médico</label>
-              <textarea class="text-input" id="diagnostic-indication" name="indication" rows="2" maxlength="1000" required aria-describedby="diagnostic-indication-hint diagnostic-indication-error"></textarea>
-              <span class="field-hint" id="diagnostic-indication-hint">La app no recomienda estudios ni interpreta resultados.</span>
-              <span class="field-error" id="diagnostic-indication-error" data-error-for="indication"></span>
-            </div>
-            <div class="field">
-              <label for="diagnostic-priority">Prioridad definida por el médico</label>
-              <select class="text-input" id="diagnostic-priority" name="priority" required aria-describedby="diagnostic-priority-error">
-                <option value="routine">Habitual</option>
-                <option value="urgent">Prioritaria</option>
-              </select>
-              <span class="field-error" id="diagnostic-priority-error" data-error-for="priority"></span>
-            </div>
-            <p class="form-message" id="diagnostic-order-message" role="alert"></p>
-            <div class="form-actions"><button class="button button-secondary" type="submit">Guardar solicitud</button></div>
-          </form>
-        </details>` : ''}
     </section>`;
 }
 
@@ -1843,6 +1915,8 @@ function navigate(view, { preserveToast = false } = {}) {
   state.page = view;
   state.showClinicalHistory = false;
   state.showStudyResults = false;
+  state.showStudyOrder = false;
+  state.showPrescriptionForm = false;
   state.pendingResultImage = '';
   state.menuOpen = false;
   if (!preserveToast) state.toast = '';
@@ -2222,6 +2296,36 @@ root.addEventListener('click', async (event) => {
     renderShell();
     document.querySelector('h1')?.focus({ preventScroll: true });
   }
+  if (action === 'open-study-order') {
+    state.showStudyOrder = true;
+    state.showClinicalHistory = false;
+    state.showStudyResults = false;
+    state.showPrescriptionForm = false;
+    state.toast = '';
+    renderShell();
+    document.querySelector('h1')?.focus({ preventScroll: true });
+  }
+  if (action === 'close-study-order') {
+    state.showStudyOrder = false;
+    state.toast = '';
+    renderShell();
+    document.querySelector('h1')?.focus({ preventScroll: true });
+  }
+  if (action === 'open-prescription-form') {
+    state.showPrescriptionForm = true;
+    state.showClinicalHistory = false;
+    state.showStudyResults = false;
+    state.showStudyOrder = false;
+    state.toast = '';
+    renderShell();
+    document.querySelector('h1')?.focus({ preventScroll: true });
+  }
+  if (action === 'close-prescription-form') {
+    state.showPrescriptionForm = false;
+    state.toast = '';
+    renderShell();
+    document.querySelector('h1')?.focus({ preventScroll: true });
+  }
   if (action === 'view-patient') {
     state.selectedPatientId = button.dataset.patientId;
     state.showPatientForm = false;
@@ -2309,6 +2413,7 @@ root.addEventListener('submit', async (event) => {
         state.selectedDiagnosticOrderId = order.id;
       }
       state.diagnosticFilter = 'all';
+      state.showStudyOrder = false;
       state.toast = state.mode === 'supabase'
         ? 'Solicitud de estudio guardada en Supabase.'
         : 'Solicitud de estudio guardada en la demo de esta sesión.';
@@ -2469,6 +2574,7 @@ root.addEventListener('submit', async (event) => {
         state.prescriptions.unshift(createPrescription(encounter, fields, state.nextPrescriptionSequence));
         state.nextPrescriptionSequence += 1;
       }
+      state.showPrescriptionForm = false;
       state.toast = 'Medicina prescrita y registrada en la atención.';
       renderShell();
     } catch (error) {
