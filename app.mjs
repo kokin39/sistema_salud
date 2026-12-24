@@ -88,6 +88,21 @@ function patientAge(birthDate) {
   return `${years} años`;
 }
 
+function formatDisplayName(name) {
+  if (!name) return '—';
+  const words = String(name).trim().split(/\s+/).filter(Boolean);
+  if (words.length === 0) return '—';
+  // Si todas las palabras están en minúscula, asumir formato "apellidos nombres"
+  // y reordenar para que quede "nombres apellidos"
+  const allLower = words.every((w) => w === w.toLowerCase());
+  let ordered = words;
+  if (allLower && words.length >= 4) {
+    const half = Math.ceil(words.length / 2);
+    ordered = [...words.slice(half), ...words.slice(0, half)];
+  }
+  return ordered.map((w) => w.charAt(0).toUpperCase() + w.slice(1).toLowerCase()).join(' ');
+}
+
 function compressImageFile(file) {
   return new Promise((resolve, reject) => {
     if (!file || !String(file.type).startsWith('image/')) {
@@ -675,14 +690,14 @@ function renderReception() {
     const active = patient.id === selected?.id;
     const existing = findOpenEncounter(patient.id, state.encounters);
     const birthDate = patient.birthDate ? new Date(patient.birthDate) : null;
-    const age = birthDate ? Math.floor((Date.now() - birthDate) / (365.25 * 24 * 60 * 60)) : '–';
+    const age = patientAge(patient.birthDate);
     return `<li class="${active ? 'selected' : ''}" style="padding: 0.6rem 0.8rem; border-bottom: 1px solid #f0f0f0; display: flex; align-items: center; justify-content: space-between; font-size: 0.9rem; cursor: pointer;" data-action="select-patient" data-patient-id="${patient.id}" tabindex="0">
               <span style="display: flex; align-items: center; gap: 0.5rem;">
-                <span style="width: 28px; height: 28px; background: #e9ecef; color: #495057; font-size: 0.9rem; font-weight: bold; border-radius: 50%; display: flex; align-items: center; justify-content: center;">${escapeHtml(patient.name.charAt(0))}</span>
+                <span style="width: 28px; height: 28px; background: #e9ecef; color: #495057; font-size: 0.9rem; font-weight: bold; border-radius: 50%; display: flex; align-items: center; justify-content: center;">${escapeHtml(formatDisplayName(patient.name).charAt(0))}</span>
                 <span>
-                  <strong>${escapeHtml(patient.name)}</strong>
+                  <strong>${escapeHtml(formatDisplayName(patient.name))}</strong>
                   <br>
-                  <small style="font-size: 0.7rem; color: #6c757d;">${age} años</small>
+                  <small style="font-size: 0.7rem; color: #6c757d;">${age}</small>
                 </span>
               </span>
               ${existing ? `<span style="font-size: 0.75rem; color: #6c757d;">${existing.status === 'triage' ? 'En triaje' : 'En consulta'}</span>` : ''}
