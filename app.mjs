@@ -4,6 +4,7 @@ import {
   createDiagnosticOrder,
   createPrescription,
   closeEncounter,
+  createConsultationEncounter,
   createDemoState,
   createEncounter,
   DIAGNOSTIC_STUDIES,
@@ -14,6 +15,7 @@ import {
   reviewDiagnosticOrder,
   saveConsultation,
   saveTriage,
+  skipTriage,
   validateConsultation,
   validateDiagnosticOrder,
   validateDiagnosticResult,
@@ -882,9 +884,13 @@ function renderEncounterList(queue, selectedId, type) {
   return `<ul class="queue-list">${queue.map((encounter) => {
     const patient = patientFor(encounter);
     const selected = encounter.id === selectedId;
+    const pendingResults = type === 'consultation' ? consultationPendingResults(patient?.id).length : 0;
+    const detail = type === 'triage'
+      ? 'Llegó'
+      : `Motivo: ${escapeHtml(encounter.triage?.reason ?? 'Ingreso directo sin triaje')}${pendingResults ? ` · ${pendingResults} resultado${pendingResults === 1 ? '' : 's'} listo${pendingResults === 1 ? '' : 's'}` : ''}`;
     return `<li><button class="queue-row ${selected ? 'selected' : ''}" type="button" data-action="select-encounter" data-encounter-id="${encounter.id}" data-queue="${type}" aria-pressed="${selected}">
       <span class="patient-initial patient-initial-large" aria-hidden="true">${escapeHtml(patient?.name.charAt(0) ?? '?')}</span>
-      <span class="queue-row-copy"><strong>${escapeHtml(patient?.name ?? 'Ficha no disponible')}</strong><small>${type === 'triage' ? 'Llegó' : `Motivo: ${escapeHtml(encounter.triage?.reason)}`}</small></span>
+      <span class="queue-row-copy"><strong>${escapeHtml(patient?.name ?? 'Ficha no disponible')}</strong><small>${detail}</small></span>
       <time datetime="${encounter.arrivedAt}">${formatDate(encounter.arrivedAt, { hour: '2-digit', minute: '2-digit' })}</time>
     </button></li>`;
   }).join('')}</ul>`;
@@ -931,17 +937,42 @@ function measurementField(name, label, unit, min, max, step, value, id) {
 }
 
 function renderConsultation() {
-  const queue = openByStatus('consultation');
+  const consultationQueue = openByStatus('consultation');
+  const triageQueue = openByStatus('triage');
+  const entries = state.patients
+    .map((patient) => consultationEntryFor(patient))
+    .sort((a, b) => a.patient.name.localeCompare(b.patient.name, 'es'));
+  const returning = entries.filter((entry) => entry.mode === 'new' && entry.pending.length);
+
   let selected = encounterById(state.selectedEncounterId);
   if (!selected || selected.status !== 'consultation') {
-    selected = queue[0] ?? null;
+    selected = consultationQueue[0] ?? null;
     state.selectedEncounterId = selected?.id ?? null;
   }
+
+  const totalCount = consultationQueue.length + triageQueue.length + returning.length;
+
   return `
     <div class="queue-layout consultation-layout">
       <section class="panel queue-panel" aria-labelledby="consultation-queue-title">
-        <header class="panel-heading"><div><h2 id="consultation-queue-title">En espera de consulta</h2><p class="panel-subtitle">Triaje completado</p></div><span class="small-count">${queue.length}</span></header>
-        ${renderEncounterList(queue, selected?.id, 'consultation')}
+        <header class="panel-heading">
+          <div><h2 id="consultation-queue-title">En espera de consulta</h2><p class="panel-subtitle">Triaje y estudios</p></div>
+          <span class="small-count">${totalCount}</span>
+        </header>
+        ${consultationQueue.length ? `
+          <p class="list-caption">Triaje completado</p>
+          ${renderEncounterList(consultationQueue, selected?.id, 'consultation')}` : ''}
+        ${triageQueue.length ? `
+          <p class="list-caption">Vienen de triaje (pendientes)</p>
+          <ul class="consult-results">${triageQueue.map((encounter) => {
+            const patient = patientFor(encounter);
+            const entry = consultationEntryFor(patient);
+            return renderConsultationResultRow(entry);
+          }).join('')}</ul>` : ''}
+        ${returning.length ? `
+          <p class="list-caption">Vienen de estudios</p>
+          <ul class="consult-results">${returning.map((entry) => renderConsultationResultRow(entry)).join('')}</ul>` : ''}
+        ${!consultationQueue.length && !triageQueue.length && !returning.length ? '<div class="empty-state queue-empty"><p>No hay personas en espera.</p></div>' : ''}
         ${state.mode !== 'supabase' || state.profile?.app_role === 'admin'
     ? '<button class="text-button queue-add" type="button" data-action="navigate" data-view="triage">Ver cola de triaje</button>'
     : ''}
@@ -950,7 +981,7 @@ function renderConsultation() {
         ${selected ? renderConsultationForm(selected) : `
           <div class="empty-state detail-empty">
             <h2 id="consultation-title">La cola de consulta está vacía</h2>
-            <p>Al guardar un triaje, la atención aparecerá en esta cola.</p>
+            <p>Al guardar un triaje o finalizar estudios, la atención aparecerá en esta lista.</p>
             ${state.mode !== 'supabase' || state.profile?.app_role === 'admin'
     ? '<button class="button button-secondary" type="button" data-action="navigate" data-view="triage">Ir a triaje</button>'
     : ''}
@@ -973,8 +1004,12 @@ function renderConsultationForm(encounter) {
           <button class="button button-secondary" type="button" data-action="open-study-results">Resultados de estudios</button>
         </div>
       </div>
-      <span class="status-pill status-positive">Triaje completo</span>
+      ${encounter.triage
+    ? '<span class="status-pill status-positive">Triaje completo</span>'
+    : '<span class="status-pill status-warning">Ingreso directo · sin triaje</span>'}
     </div>
+    ${renderPendingResultsNotice(encounter)}
+    ${encounter.triage ? `
     <section class="triage-summary" aria-labelledby="triage-summary-title">
       <div class="subsection-heading"><h3 id="triage-summary-title">Resumen de triaje</h3><span>${formatDate(encounter.triagedAt, { hour: '2-digit', minute: '2-digit' })}</span></div>
       <p class="reason-line"><strong>Motivo</strong><span>${escapeHtml(triage.reason ?? 'Sin triaje registrado')}</span></p>
@@ -986,7 +1021,11 @@ function renderConsultationForm(encounter) {
         <div><dt>Peso</dt><dd>${triage.weight ?? '—'} <small>kg</small></dd></div>
         <div><dt>Talla</dt><dd>${triage.height ?? '—'} <small>cm</small></dd></div>
       </dl>
-    </section>
+    </section>` : `
+    <section class="triage-summary triage-summary-empty" aria-labelledby="triage-summary-title">
+      <div class="subsection-heading"><h3 id="triage-summary-title">Resumen de triaje</h3><span>Sin registro</span></div>
+      <p class="empty-inline">El paciente ingresó directamente a consulta sin mediciones de triaje. Confirma la identidad y evalúa según el protocolo local.</p>
+    </section>`}
     <div class="safety-note safety-note-quiet" role="note"><strong>Registro profesional</strong><p>Documenta únicamente la evaluación y el plan que determine el personal. No se generan diagnósticos ni tratamientos automáticos.</p></div>
     ${renderEncounterDiagnosticSection(encounter)}
     ${canPrescribeMedicines() ? renderPrescriptionSection(encounter) : ''}
@@ -1013,6 +1052,71 @@ function renderConsultationForm(encounter) {
 function canPrescribeMedicines() {
   if (state.mode !== 'supabase') return true;
   return ['doctor', 'admin'].includes(state.profile?.app_role);
+}
+
+// Estudios con resultado emitido (aún sin revisión médica) del paciente.
+function consultationPendingResults(patientId) {
+  if (!patientId) return [];
+  const encounterIds = new Set(
+    state.encounters.filter((item) => item.patientId === patientId).map((item) => item.id),
+  );
+  return state.diagnosticOrders
+    .filter((order) => encounterIds.has(order.encounterId) && order.status === 'resulted')
+    .sort((a, b) => new Date(b.resultedAt ?? b.orderedAt) - new Date(a.resultedAt ?? a.orderedAt));
+}
+
+function consultationEntryFor(patient) {
+  const open = findOpenEncounter(patient.id, state.encounters);
+  const pending = consultationPendingResults(patient.id);
+  if (open?.status === 'consultation') {
+    return { patient, open, pending, mode: 'open', label: 'En espera de consulta', statusClass: 'status-positive', action: 'Abrir consulta' };
+  }
+  if (open?.status === 'triage') {
+    return { patient, open, pending, mode: 'skip', label: 'Pendiente de triaje', statusClass: 'status-neutral', action: 'Atender sin triaje' };
+  }
+  if (pending.length) {
+    return {
+      patient,
+      open,
+      pending,
+      mode: 'new',
+      label: `${pending.length} ${pending.length === 1 ? 'resultado listo' : 'resultados listos'}`,
+      statusClass: 'status-warning',
+      action: 'Ingresar a consulta',
+    };
+  }
+  return { patient, open, pending, mode: 'new', label: 'Sin atención activa', statusClass: 'status-neutral', action: 'Ingresar a consulta' };
+}
+
+function renderConsultationResultRow(entry) {
+  const { patient, pending, label, statusClass, action } = entry;
+  return `<li class="consult-row">
+    <span class="patient-initial" aria-hidden="true">${escapeHtml(formatDisplayName(patient.name).charAt(0))}</span>
+    <span class="consult-row-copy">
+      <strong>${escapeHtml(formatDisplayName(patient.name))}</strong>
+      <small>${escapeHtml(patient.document)} · ${patientAge(patient.birthDate)}${pending.length ? ` · ${pending.map((order) => escapeHtml(order.studyName)).join(', ')}` : ''}</small>
+    </span>
+    <span class="consult-row-actions">
+      <span class="status-pill ${statusClass}">${escapeHtml(label)}</span>
+      <button class="button button-secondary consult-row-action" type="button" data-action="consult-patient" data-patient-id="${escapeHtml(patient.id)}">${escapeHtml(action)}</button>
+    </span>
+  </li>`;
+}
+
+
+
+function renderPendingResultsNotice(encounter) {
+  const patient = patientFor(encounter);
+  const pending = consultationPendingResults(patient?.id);
+  if (!pending.length) return '';
+  return `
+    <section class="results-ready-notice" aria-labelledby="results-ready-title">
+      <div class="results-ready-copy">
+        <strong id="results-ready-title">${pending.length} ${pending.length === 1 ? 'resultado listo' : 'resultados listos'} para revisar</strong>
+        <small>${pending.map((order) => escapeHtml(order.studyName)).join(' · ')}</small>
+      </div>
+      <button class="button button-secondary" type="button" data-action="open-study-results">Ver resultados</button>
+    </section>`;
 }
 
 function prescriptionsForEncounter(encounterId) {
@@ -1273,6 +1377,11 @@ function renderStudyResultCard(order) {
         ${order.resultSummary ? `<p class="diagnostic-result-summary">${escapeHtml(order.resultSummary)}</p>` : ''}
         ${order.resultDetails ? `<p class="diagnostic-result-details">${escapeHtml(order.resultDetails)}</p>` : ''}
       </section>
+      ${canReviewDiagnosticStudies() && order.status === 'resulted' ? `
+        <div class="study-result-actions">
+          <button class="button button-secondary" type="button" data-action="review-diagnostic-order" data-order-id="${escapeHtml(order.id)}">Marcar revisado por el médico</button>
+          <span class="field-hint">Registra que revisaste el informe; no modifica el resultado.</span>
+        </div>` : ''}
     </article>`;
 }
 
@@ -1314,7 +1423,9 @@ function renderStudyHistory(encounterId) {
         ${order.resultSummary ? `<small>${escapeHtml(order.resultSummary)}</small>` : ''}
       </div>
       ${renderDiagnosticStatus(order)}
-      <button class="text-button" type="button" data-action="view-study" data-order-id="${escapeHtml(order.id)}">Ver</button>
+      ${order.status === 'resulted'
+    ? `<button class="text-button" type="button" data-action="review-diagnostic-study" data-order-id="${escapeHtml(order.id)}">Ya revisado por el médico</button>`
+    : `<button class="text-button" type="button" data-action="view-study" data-order-id="${escapeHtml(order.id)}">Ver</button>`}
     </li>`).join('')}</ul>`;
 }
 
@@ -1762,6 +1873,67 @@ function navigate(view, { preserveToast = false } = {}) {
   if (titleElement) titleElement.focus({ preventScroll: true });
 }
 
+// Ingreso directo a consulta desde el buscador: reutiliza la atención abierta,
+// la pasa a consulta sin triaje o abre una consulta nueva.
+async function enterConsultationForPatient(patientId) {
+  const patient = state.patients.find((item) => item.id === patientId);
+  if (!patient) return;
+  const open = findOpenEncounter(patientId, state.encounters);
+  const hasResults = consultationPendingResults(patientId).length > 0;
+
+  if (open?.status === 'triage') {
+    const confirmed = window.confirm('Este paciente aún está pendiente de triaje. ¿Ingresarlo directamente a consulta sin triaje?');
+    if (!confirmed) return;
+    try {
+      if (state.mode === 'supabase') {
+        await repository.skipTriage(open.id);
+        await refreshRemoteWorkspace();
+      } else {
+        Object.assign(open, skipTriage(open));
+      }
+    } catch (error) {
+      showActionError(null, error);
+      return;
+    }
+    state.selectedEncounterId = open.id;
+    state.showClinicalHistory = false;
+    state.showStudyResults = hasResults;
+    state.toast = 'Atención pasada a consulta sin triaje.';
+    renderShell();
+    return;
+  }
+
+  if (open?.status === 'consultation') {
+    state.selectedEncounterId = open.id;
+    state.showClinicalHistory = false;
+    state.showStudyResults = hasResults;
+    state.toast = '';
+    renderShell();
+    return;
+  }
+
+  try {
+    if (state.mode === 'supabase') {
+      const encounterId = await repository.openConsultation(patientId);
+      await refreshRemoteWorkspace();
+      state.selectedEncounterId = encounterId;
+    } else {
+      const encounter = createConsultationEncounter(patientId, state.nextEncounterNumber++);
+      state.encounters.push(encounter);
+      state.selectedEncounterId = encounter.id;
+    }
+  } catch (error) {
+    showActionError(null, error);
+    return;
+  }
+  state.showClinicalHistory = false;
+  state.showStudyResults = hasResults;
+  state.toast = hasResults
+    ? 'Paciente ingresado para revisar sus resultados.'
+    : 'Paciente ingresado directamente a consulta.';
+  renderShell();
+}
+
 async function startEncounter(patientId) {
   const existing = findOpenEncounter(patientId, state.encounters);
   if (existing) {
@@ -1873,6 +2045,7 @@ root.addEventListener('click', async (event) => {
     renderShell();
   }
   if (action === 'start-encounter') startEncounter(button.dataset.patientId);
+  if (action === 'consult-patient') await enterConsultationForPatient(button.dataset.patientId);
   if (action === 'continue-encounter') {
     const encounter = encounterById(button.dataset.encounterId);
     if (encounter) {
@@ -2391,6 +2564,7 @@ root.addEventListener('input', (event) => {
       input.setSelectionRange(end, end);
     }
   }
+
 });
 
 root.addEventListener('change', async (event) => {
