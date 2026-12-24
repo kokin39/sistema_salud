@@ -868,7 +868,7 @@ function renderEncounterList(queue, selectedId, type) {
     const patient = patientFor(encounter);
     const selected = encounter.id === selectedId;
     return `<li><button class="queue-row ${selected ? 'selected' : ''}" type="button" data-action="select-encounter" data-encounter-id="${encounter.id}" data-queue="${type}" aria-pressed="${selected}">
-      <span class="patient-initial" aria-hidden="true">${escapeHtml(patient?.name.charAt(0) ?? '?')}</span>
+      <span class="patient-initial patient-initial-large" aria-hidden="true">${escapeHtml(patient?.name.charAt(0) ?? '?')}</span>
       <span class="queue-row-copy"><strong>${escapeHtml(patient?.name ?? 'Ficha no disponible')}</strong><small>${type === 'triage' ? 'Llegó' : `Motivo: ${escapeHtml(encounter.triage?.reason)}`}</small></span>
       <time datetime="${encounter.arrivedAt}">${formatDate(encounter.arrivedAt, { hour: '2-digit', minute: '2-digit' })}</time>
     </button></li>`;
@@ -1106,14 +1106,14 @@ function renderMedications() {
       <header class="panel-heading">
         <div>
           <h2 id="medications-title">Medicinas prescritas</h2>
-          <p class="panel-subtitle">${groups.length} ${groups.length === 1 ? 'paciente' : 'pacientes'} · ${activeCount} ${activeCount === 1 ? 'prescripción activa' : 'prescripciones activas'} de ${state.prescriptions.length} en total</p>
+          <p class="panel-subtitle" id="patient-count">\${groups.length} pacientes</p><p class="panel-guidance">Estudios por realizar - Estados: Solicitado | Muestra recibida | Agendado | En proceso</p>} · ${activeCount} ${activeCount === 1 ? 'prescripción activa' : 'prescripciones activas'} de ${state.prescriptions.length} en total</p>
         </div>
       </header>
       <p class="history-guidance">Lista de medicinas indicadas por el personal médico. La aplicación no sugiere dosis ni tratamientos.</p>
       ${groups.length ? groups.map((group) => `
         <section class="diagnostic-patient-group" aria-label="Medicinas de ${escapeHtml(group.patient?.name ?? 'ficha no disponible')}">
           <div class="diagnostic-patient-head">
-            <span class="patient-initial" aria-hidden="true">${escapeHtml(group.patient?.name.charAt(0) ?? '?')}</span>
+            <span class="patient-initial patient-initial-large" aria-hidden="true">${escapeHtml(group.patient?.name.charAt(0) ?? '?')}</span>
             <span class="diagnostic-patient-copy">
               <strong>${escapeHtml(group.patient?.name ?? 'Ficha no disponible')}</strong>
               <small>${state.mode === 'supabase' ? 'Documento' : 'DNI demo'} · ${escapeHtml(group.patient?.document ?? '—')} · ${patientAge(group.patient?.birthDate)} · ${group.items.length} ${group.items.length === 1 ? 'prescripción' : 'prescripciones'}</small>
@@ -1352,15 +1352,22 @@ function renderEncounterDiagnosticSection(encounter) {
 }
 
 function renderDiagnostics() {
-  const filters = [
-    { id: 'all', label: 'Todos', matches: () => true },
-    { id: 'open', label: 'Pendientes', matches: (order) => ['ordered', 'collected', 'scheduled', 'in_progress'].includes(order.status) },
-    { id: 'resulted', label: 'Resultados', matches: (order) => order.status === 'resulted' },
-    { id: 'reviewed', label: 'Revisados', matches: (order) => order.status === 'reviewed' },
-  ];
-  const filter = filters.find((item) => item.id === state.diagnosticFilter) ?? filters[0];
+  // Filtrar: solo mostrar estudios pendientes (por realizarse)
+  // Estados: ordered, collected, scheduled, in_progress
+  // Ocultar: resulted, reviewed (ya realizados)
+  const filter = state.diagnosticFilter === 'resulted' || state.diagnosticFilter === 'reviewed'
+    ? state.diagnosticFilter
+    : 'open';
+  const matches = (order) => ['ordered', 'collected', 'scheduled', 'in_progress'].includes(order.status);
   const allOrders = [...state.diagnosticOrders].sort((a, b) => new Date(b.orderedAt) - new Date(a.orderedAt));
-  const orders = allOrders.filter(filter.matches);
+  const query = state.search.trim().toLocaleLowerCase('es');
+  const orders = allOrders.filter((order) => {
+    if (!matches(order)) return false;
+    if (!query) return true;
+    const patient = patientFor(encounterById(order.encounterId));
+    const text = `${patient?.name ?? ''} ${patient?.document ?? ''}`.toLocaleLowerCase('es');
+    return text.includes(query);
+  });
   let selected = orders.find((order) => order.id === state.selectedDiagnosticOrderId) ?? orders[0] ?? null;
   state.selectedDiagnosticOrderId = selected?.id ?? null;
 
@@ -1377,30 +1384,37 @@ function renderDiagnostics() {
     groupIndex.get(key).orders.push(order);
   });
 
+  // Contador de estudios pendientes
+  const pendingCount = allOrders.filter(matches).length;
   return `
-    <div class="diagnostics-toolbar" role="group" aria-label="Filtrar estudios">
-      ${filters.map((item) => {
-        const count = allOrders.filter(item.matches).length;
-        return `<button class="diagnostic-filter" type="button" data-action="filter-diagnostics" data-filter="${item.id}" aria-pressed="${state.diagnosticFilter === item.id}">
-          <span>${item.label}</span><span class="diagnostic-filter-count">${count}</span>
-        </button>`;
-      }).join('')}
-    </div>
-    <div class="diagnostics-layout">
-      <section class="panel diagnostics-list-panel" aria-labelledby="diagnostics-list-title">
-        <header class="panel-heading">
-          <div><h2 id="diagnostics-list-title">Pacientes con estudios</h2><p class="panel-subtitle">${groups.length} ${groups.length === 1 ? 'paciente' : 'pacientes'} · ${orders.length} ${orders.length === 1 ? 'estudio' : 'estudios'} en esta vista</p></div>
-        </header>
-        ${groups.length ? groups.map((group) => `
-          <section class="diagnostic-patient-group" aria-label="Estudios de ${escapeHtml(group.patient?.name ?? 'ficha no disponible')}">
-            <div class="diagnostic-patient-head">
-              <span class="patient-initial" aria-hidden="true">${escapeHtml(group.patient?.name.charAt(0) ?? '?')}</span>
-              <span class="diagnostic-patient-copy">
-                <strong>${escapeHtml(group.patient?.name ?? 'Ficha no disponible')}</strong>
-                <small>${state.mode === 'supabase' ? 'Documento' : 'DNI demo'} · ${escapeHtml(group.patient?.document ?? '—')} · ${patientAge(group.patient?.birthDate)} · ${group.orders.length} ${group.orders.length === 1 ? 'estudio' : 'estudios'}</small>
-              </span>
-            </div>
-            <ul class="diagnostics-list">${group.orders.map((order) => {
+    <div class="diagnostics-view">
+      <header class="diagnostics-header">
+        <h2 id="diagnostics-list-title">Estudios Pendientes</h2>
+        <p class="diagnostics-count">${pendingCount} ${pendingCount === 1 ? 'estudio pendiente' : 'estudios pendientes'}</p>
+      </header>
+      <div class="diagnostic-search">
+        <div class="search-wrap" dir="ltr">
+          <form class="search-form diagnostic-search-form">
+            <input class="text-input text-input-lg" id="diagnostic-query" name="query" type="search" placeholder="Buscar paciente o DNI" autocomplete="off" aria-label="Buscar paciente" value="${escapeHtml(state.search)}" dir="ltr" style="direction: ltr; text-align: left;">
+          </form>
+        </div>
+      </div>
+      <div class="diagnostics-container">
+        <section class="panel diagnostics-list-panel" aria-labelledby="diagnostics-list-title">
+          <div class="panel-heading">
+            <div class="heading-info"><h3>Pacientes con estudios pendientes</h3><p class="panel-subtitle">Selecciona un paciente para ver sus estudios</p></div>
+          </div>
+          ${groups.length ? groups.map((group) => `
+            <section class="diagnostic-patient-group" aria-label="Estudios de ${escapeHtml(group.patient?.name ?? 'ficha no disponible')}">
+              <button class="diagnostic-patient-row" type="button" data-action="select-diagnostic-patient" data-patient-id="${escapeHtml(group.patient?.id ?? '')}" ${selected?.patientId === group.patient?.id ? 'aria-selected="true"' : ''}>
+                <span class="patient-initial patient-initial-large" aria-hidden="true">${escapeHtml(group.patient?.name.charAt(0) ?? '?')}</span>
+                <span class="diagnostic-patient-copy">
+                  <strong>${escapeHtml(group.patient?.name ?? 'Ficha no disponible')}</strong>
+                  <small>${state.mode === 'supabase' ? 'Documento' : 'DNI demo'} · ${escapeHtml(group.patient?.document ?? '—')} · ${patientAge(group.patient?.birthDate)}</small>
+                </span>
+                <span class="diagnostic-patient-count">${group.orders.length} ${group.orders.length === 1 ? 'estudio' : 'estudios'}</span>
+              </button>
+              <ul class="diagnostics-list">${group.orders.map((order) => {
     const active = selected?.id === order.id;
     return `<li><button class="diagnostic-row ${active ? 'selected' : ''}" type="button" data-action="select-diagnostic-order" data-order-id="${escapeHtml(order.id)}" aria-pressed="${active}">
                 <span class="diagnostic-row-copy">
@@ -1410,13 +1424,16 @@ function renderDiagnostics() {
                 ${renderDiagnosticStatus(order)}
               </button></li>`;
   }).join('')}</ul>
-          </section>`).join('') : `<div class="empty-state queue-empty"><p>${state.diagnosticFilter === 'all' ? 'Aún no hay solicitudes. Los estudios se solicitan desde una consulta activa.' : 'No hay estudios en este estado.'}</p></div>`}
-      </section>
-      ${selected ? renderDiagnosticDetail(selected) : `
-        <section class="panel empty-state detail-empty" aria-labelledby="diagnostic-detail-empty-title">
-          <h2 id="diagnostic-detail-empty-title">Sin estudio seleccionado</h2>
-          <p>Selecciona una solicitud para revisar su flujo y resultado.</p>
-        </section>`}
+            </section>`).join('') : `<div class="empty-state"><p>No hay estudios pendientes para mostrar. Solicite un estudio desde una consulta activa.</p></div>`}
+        </section>
+        <div class="diagnostic-detail-side">
+          ${selected ? renderDiagnosticDetail(selected) : `
+            <section class="panel empty-state detail-empty" aria-labelledby="diagnostic-detail-empty-title">
+              <h2 id="diagnostic-detail-empty-title">Sin estudio seleccionado</h2>
+              <p>Selecciona un estudio de la lista para revisar su tipo y cargar el resultado.</p>
+            </section>`}
+        </div>
+      </div>
     </div>`;
 }
 
@@ -1487,11 +1504,7 @@ function renderDiagnosticDetail(order) {
           <p class="form-message" id="diagnostic-result-message" role="alert"></p>
           <div class="form-actions"><button class="button button-primary" type="submit">Registrar resultado</button></div>
         </form>` : ''}
-      ${canReviewDiagnosticStudies() && order.status === 'resulted' ? `
-        <div class="diagnostic-actions">
-          <p>La revisión queda registrada como una acción del personal; no implica una interpretación automática.</p>
-          <button class="button button-primary" type="button" data-action="review-diagnostic-order" data-order-id="${escapeHtml(order.id)}">Marcar como revisado</button>
-        </div>` : ''}
+
       <p class="diagnostic-safety-note" role="note">Entorno de desarrollo con información ficticia. Confirma los resultados con su fuente original; no se generan diagnósticos ni tratamientos.</p>
     </article>`;
 }
@@ -1886,6 +1899,19 @@ root.addEventListener('click', async (event) => {
     state.selectedDiagnosticOrderId = button.dataset.orderId;
     state.pendingResultImage = '';
     renderShell();
+  }
+  if (action === 'select-diagnostic-patient') {
+    const patientId = button.dataset.patientId;
+    const order = state.diagnosticOrders.find((o) => {
+      const enc = encounterById(o.encounterId);
+      const p = patientFor(enc);
+      return p?.id === patientId && ['ordered', 'collected', 'scheduled', 'in_progress'].includes(o.status);
+    });
+    if (order) {
+      state.selectedDiagnosticOrderId = order.id;
+      state.pendingResultImage = '';
+      renderShell();
+    }
   }
   if (action === 'view-study') {
     state.selectedDiagnosticOrderId = button.dataset.orderId;
@@ -2332,6 +2358,16 @@ root.addEventListener('input', (event) => {
     if (input) {
       input.focus();
       input.setSelectionRange(caret, caret);
+    }
+  }
+  if (event.target.id === 'diagnostic-query') {
+    state.search = event.target.value;
+    renderShell();
+    const input = document.querySelector('#diagnostic-query');
+    if (input) {
+      input.focus();
+      const end = input.value.length;
+      input.setSelectionRange(end, end);
     }
   }
 });
