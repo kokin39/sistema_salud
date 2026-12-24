@@ -973,18 +973,12 @@ function renderConsultation() {
           <p class="list-caption">Vienen de estudios</p>
           <ul class="consult-results">${returning.map((entry) => renderConsultationResultRow(entry)).join('')}</ul>` : ''}
         ${!consultationQueue.length && !triageQueue.length && !returning.length ? '<div class="empty-state queue-empty"><p>No hay personas en espera.</p></div>' : ''}
-        ${state.mode !== 'supabase' || state.profile?.app_role === 'admin'
-    ? '<button class="text-button queue-add" type="button" data-action="navigate" data-view="triage">Ver cola de triaje</button>'
-    : ''}
       </section>
       <section class="panel work-panel" aria-labelledby="consultation-title">
         ${selected ? renderConsultationForm(selected) : `
           <div class="empty-state detail-empty">
-            <h2 id="consultation-title">La cola de consulta está vacía</h2>
-            <p>Al guardar un triaje o finalizar estudios, la atención aparecerá en esta lista.</p>
-            ${state.mode !== 'supabase' || state.profile?.app_role === 'admin'
-    ? '<button class="button button-secondary" type="button" data-action="navigate" data-view="triage">Ir a triaje</button>'
-    : ''}
+            <h2 id="consultation-title">Selecciona un paciente</h2>
+            <p>Haz clic en un paciente de la lista de la izquierda para ver su atención en consulta.</p>
           </div>`}
       </section>
     </div>`;
