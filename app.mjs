@@ -946,8 +946,8 @@ function renderConsultation() {
 
   let selected = encounterById(state.selectedEncounterId);
   if (!selected || selected.status !== 'consultation') {
-    selected = consultationQueue[0] ?? null;
-    state.selectedEncounterId = selected?.id ?? null;
+    selected = null;
+    state.selectedEncounterId = null;
   }
 
   const totalCount = consultationQueue.length + triageQueue.length + returning.length;
@@ -1858,9 +1858,8 @@ function navigate(view, { preserveToast = false } = {}) {
       state.selectedEncounterId = first?.id ?? null;
     }
   } else if (view === 'consultation') {
-    const first = openByStatus('consultation')[0];
     if (!encounterById(state.selectedEncounterId) || encounterById(state.selectedEncounterId)?.status !== 'consultation') {
-      state.selectedEncounterId = first?.id ?? null;
+      state.selectedEncounterId = null;
     }
   } else if (view === 'records') {
     if (encounterById(state.selectedRecordId)?.status !== 'closed') {
