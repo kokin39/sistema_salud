@@ -1523,9 +1523,14 @@ function renderStudyHistory(encounterId) {
         ${order.resultSummary ? `<small>${escapeHtml(order.resultSummary)}</small>` : ''}
       </div>
       ${renderDiagnosticStatus(order)}
-      ${order.status === 'resulted'
+      <div class="study-row-actions">
+        ${order.status === 'ordered'
+    ? `<button class="text-button text-button-danger" type="button" data-action="delete-diagnostic-order" data-order-id="${escapeHtml(order.id)}">Eliminar</button>`
+    : ''}
+        ${order.status === 'resulted'
     ? `<button class="text-button" type="button" data-action="review-diagnostic-study" data-order-id="${escapeHtml(order.id)}">Ya revisado por el médico</button>`
     : `<button class="text-button" type="button" data-action="view-study" data-order-id="${escapeHtml(order.id)}">Ver</button>`}
+      </div>
     </li>`).join('')}</ul>`;
 }
 
@@ -2268,6 +2273,14 @@ root.addEventListener('click', async (event) => {
     } catch (error) {
       state.toast = error?.message ?? 'No se pudo anular la prescripción.';
     }
+    renderShell();
+  }
+  if (action === 'delete-diagnostic-order') {
+    const orderId = button.dataset.orderId;
+    const confirmed = window.confirm('¿Estás seguro de eliminar esta solicitud de estudio?');
+    if (!confirmed) return;
+    state.diagnosticOrders = state.diagnosticOrders.filter((item) => item.id !== orderId);
+    state.toast = 'Estudio eliminado de la solicitud.';
     renderShell();
   }
   if (action === 'open-clinical-history') {
