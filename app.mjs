@@ -2412,6 +2412,14 @@ function renderAdminPanel() {
             <label>Hasta</label>
             <input class="text-input" name="endTime" type="time" value="${SHIFT_DEFAULT_TIMES.manana.end}" required>
           </div>
+          <div class="field">
+            <label>Repetir horario</label>
+            <select class="text-input" name="repeatScope">
+              <option value="single">Solo este día</option>
+              <option value="weekdays">Lunes a viernes</option>
+              <option value="all">Toda la semana (lun a dom)</option>
+            </select>
+          </div>
         </div>
         <div class="form-actions"><button class="button button-secondary" type="submit">Guardar en plantilla</button></div>
       </form>
@@ -3234,17 +3242,20 @@ root.addEventListener('click', async (event) => {
         const date = addDaysIso(today, offset);
         const weekday = isoWeekday(date);
         for (const template of templates.filter((item) => item.weekday === weekday)) {
-          if ((state.schedules ?? []).some((item) => item.doctorId === template.doctorId && item.date === date)) continue;
+          // La plantilla manda: regenerar sobreescribe el horario concreto de esos 7 días.
           if (state.mode === 'supabase') {
             await repository.upsertSchedule({
               doctorId: template.doctorId, date, shift: template.shift,
               startTime: template.startTime, endTime: template.endTime,
             });
           } else {
-            state.schedules = [...(state.schedules ?? []), {
-              id: `demo-schedule-${template.doctorId}-${date}`, doctorId: template.doctorId,
-              date, shift: template.shift, startTime: template.startTime, endTime: template.endTime,
-            }];
+            state.schedules = [
+              ...(state.schedules ?? []).filter((item) => !(item.doctorId === template.doctorId && item.date === date)),
+              {
+                id: `demo-schedule-${template.doctorId}-${date}`, doctorId: template.doctorId,
+                date, shift: template.shift, startTime: template.startTime, endTime: template.endTime,
+              },
+            ];
           }
           created++;
         }
@@ -4148,17 +4159,31 @@ root.addEventListener('submit', async (event) => {
       renderShell();
       return;
     }
+    const repeatScope = String(fields.repeatScope ?? 'single');
+    const targetWeekdays = repeatScope === 'all'
+      ? [1, 2, 3, 4, 5, 6, 7]
+      : repeatScope === 'weekdays'
+        ? [1, 2, 3, 4, 5]
+        : [weekday];
     try {
       if (state.mode === 'supabase') {
-        await repository.upsertWeeklySchedule({ doctorId, weekday, shift, startTime, endTime });
+        for (const targetWeekday of targetWeekdays) {
+          await repository.upsertWeeklySchedule({ doctorId, weekday: targetWeekday, shift, startTime, endTime });
+        }
         await refreshRemoteWorkspace();
       } else {
         state.weeklySchedules = [
-          ...(state.weeklySchedules ?? []).filter((item) => !(item.doctorId === doctorId && item.weekday === weekday)),
-          { id: `demo-weekly-${doctorId}-${weekday}`, doctorId, weekday, shift, startTime, endTime },
+          ...(state.weeklySchedules ?? []).filter(
+            (item) => !(item.doctorId === doctorId && targetWeekdays.includes(item.weekday)),
+          ),
+          ...targetWeekdays.map((targetWeekday) => ({
+            id: `demo-weekly-${doctorId}-${targetWeekday}`, doctorId, weekday: targetWeekday, shift, startTime, endTime,
+          })),
         ];
       }
-      state.toast = `Plantilla guardada: ${WEEKDAY_LABELS[weekday]} ${shiftLabel(shift)} ${startTime}–${endTime}.`;
+      state.toast = targetWeekdays.length > 1
+        ? `Plantilla guardada en ${targetWeekdays.length} días: ${shiftLabel(shift)} ${startTime}–${endTime}.`
+        : `Plantilla guardada: ${WEEKDAY_LABELS[weekday]} ${shiftLabel(shift)} ${startTime}–${endTime}.`;
     } catch (error) {
       showActionError(form, error);
     }
