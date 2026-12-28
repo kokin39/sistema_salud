@@ -118,6 +118,19 @@ export function mapPrescription(row) {
   };
 }
 
+export function mapAppointment(row) {
+  return {
+    id: row.id,
+    patientId: row.patient_id,
+    doctorId: row.doctor_id,
+    specialty: row.specialty,
+    date: row.appointment_date,
+    status: row.status,
+    motive: row.motive ?? '',
+    createdBy: row.created_by ?? null,
+  };
+}
+
 // Trae todas las filas paginando de a 1000 (PostgREST corta respuestas grandes).
 async function fetchAllPages(buildQuery) {
   const pageSize = 1000;
@@ -200,7 +213,7 @@ export function createSupabaseRepository(client) {
     async getStaffWithDailyAssignments() {
       const today = new Date().toISOString().slice(0, 10);
       const [staffResult, assignmentsResult] = await Promise.all([
-        client.from('staff_profiles').select('user_id, full_name, app_role').order('full_name'),
+        client.from('staff_profiles').select('user_id, full_name, app_role, specialty').order('full_name'),
         client.from('daily_staff_assignments').select('user_id, area').eq('assigned_date', today),
       ]);
       if (staffResult.error) throw staffResult.error;
@@ -215,6 +228,7 @@ export function createSupabaseRepository(client) {
         userId: row.user_id,
         fullName: row.full_name,
         appRole: row.app_role,
+        specialty: row.specialty ?? null,
         dailyArea: assignmentMap[row.user_id] ?? null,
       }));
     },
@@ -503,6 +517,40 @@ export function createSupabaseRepository(client) {
         });
       }
       return doctors;
+    },
+
+    async getAppointments() {
+      const today = new Date().toISOString().slice(0, 10);
+      const rows = await fetchAllPages(() => client
+        .from('appointments')
+        .select('id, patient_id, doctor_id, specialty, appointment_date, status, motive, created_by')
+        .gte('appointment_date', today)
+        .order('appointment_date'));
+      return rows.map(mapAppointment);
+    },
+
+    async createAppointment(fields) {
+      const { data, error } = await client
+        .from('appointments')
+        .insert({
+          patient_id: fields.patientId,
+          doctor_id: fields.doctorId,
+          specialty: fields.specialty,
+          appointment_date: fields.date,
+          motive: fields.motive || null,
+        })
+        .select('id, patient_id, doctor_id, specialty, appointment_date, status, motive, created_by')
+        .single();
+      if (error) throw error;
+      return mapAppointment(data);
+    },
+
+    async cancelAppointment(appointmentId) {
+      const { error } = await client
+        .from('appointments')
+        .update({ status: 'cancelled' })
+        .eq('id', appointmentId);
+      if (error) throw error;
     },
 
     async countDoctorPatientsToday(doctorId) {

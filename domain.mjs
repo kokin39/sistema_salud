@@ -771,6 +771,19 @@ export function validateDoctorQuota(doctor) {
   };
 }
 
+// Turnos por día: capacidad total del doctor (regulares + esporádicos).
+// Hoy cuentan además las atenciones ya registradas; en días futuros, solo turnos.
+export function appointmentAvailability(doctor, appointments, date, today) {
+  const capacity = MAX_REGULAR_PATIENTS + MAX_SPORADIC_PATIENTS;
+  const bookedAppointments = (appointments ?? []).filter(
+    (item) => item.doctorId === doctor.userId && item.date === date && item.status === 'scheduled',
+  ).length;
+  const todayEncounters = date === today ? (doctor.totalPatients ?? 0) : 0;
+  const booked = bookedAppointments + todayEncounters;
+  const available = Math.max(0, capacity - booked);
+  return { capacity, booked, available, isFull: available <= 0 };
+}
+
 export function doctorQuotaLabel(doctor) {
   const quota = validateDoctorQuota(doctor);
   const used = doctor.totalPatients ?? 0;

@@ -35,6 +35,7 @@ import {
   MAX_SPORADIC_PATIENTS,
   validateDoctorQuota,
   doctorQuotaLabel,
+  appointmentAvailability,
   MEDICAL_SPECIALTIES,
   SUPPORT_AREAS,
 } from './domain.mjs';
@@ -73,6 +74,14 @@ const state = {
   studyImagePanY: 0,
   dailyAssignment: null,
   consultSearch: '',
+  doctors: [],
+  appointments: [],
+  appointmentSpecialty: 'pediatria',
+  appointmentDate: new Date().toISOString().slice(0, 10),
+  appointmentPatientId: null,
+  appointmentDoctorId: null,
+  appointmentSearch: '',
+  appointmentMotive: '',
   showAreaSelection: false,
   signupMode: false,
   signupError: '',
@@ -90,6 +99,11 @@ if (supabase) {
       state.selectedPatientId = null;
       state.search = '';
       state.consultSearch = '';
+      state.doctors = [];
+      state.appointments = [];
+      state.appointmentPatientId = null;
+      state.appointmentDoctorId = null;
+      state.appointmentSearch = '';
       state.showPatientForm = false;
       state.showClinicalHistory = false;
       state.showStudyResults = false;
@@ -112,6 +126,7 @@ if (supabase) {
 }
 const navItems = [
   { id: 'reception', label: 'Recepción' },
+  { id: 'turnos', label: 'Pedir turno' },
   { id: 'triage', label: 'Triaje' },
   { id: 'consultation', label: 'Consulta' },
   { id: 'diagnostics', label: 'Estudios' },
@@ -234,6 +249,7 @@ function pageTitle() {
     reception: ['Recepción', state.mode === 'supabase' ? 'Busca una ficha y registra una llegada.' : 'Busca una ficha, revisa antecedentes y registra una llegada.'],
     triage: ['Triaje', 'Registra el motivo de consulta y las mediciones de ingreso.'],
     consultation: ['Consulta', 'Revisa la ficha, el triaje y documenta la atención.'],
+    turnos: ['Pedir turno', 'Asigna un turno según la especialidad, el día y los cupos de cada doctor.'],
     diagnostics: ['Estudios', 'Sigue las solicitudes de laboratorio e imágenes hasta su revisión.'],
     medicinas: ['Medicinas', 'Consulta las medicinas prescritas por el personal médico.'],
     records: ['Atenciones cerradas', state.mode === 'supabase' ? 'Consulta los encuentros completados.' : 'Consulta los encuentros completados en esta sesión de demostración.'],
@@ -251,8 +267,12 @@ function viewsForRole() {
       diagnostics: ['diagnostics'],
       admin: navItems.map((item) => item.id),
     }[state.profile?.app_role] ?? [];
+  // "Pedir turno" también aplica a recepción, doctores y admin.
+  const withTurnos = ['doctor', 'reception', 'admin'].includes(state.profile?.app_role) && !views.includes('turnos')
+    ? [...views, 'turnos']
+    : views;
   // El perfil es accesible para cualquier rol autenticado.
-  return views.includes('profile') ? views : [...views, 'profile'];
+  return withTurnos.includes('profile') ? withTurnos : [...withTurnos, 'profile'];
 }
 
 function defaultViewForRole() {
@@ -275,9 +295,9 @@ function defaultViewForRole() {
 // Vista permitida basada en el área del día (tiene prioridad sobre el rol)
 export function viewsForDailyAreaUser(areaId) {
   if (!areaId) return null;
-  if (areaId === 'reception') return ['reception', 'profile'];
+  if (areaId === 'reception') return ['reception', 'turnos', 'profile'];
   if (areaId === 'triage') return ['triage', 'profile'];
-  if (areaId === 'consultation' || MEDICAL_SPECIALTIES.has(areaId)) return ['consultation', 'profile'];
+  if (areaId === 'consultation' || MEDICAL_SPECIALTIES.has(areaId)) return ['consultation', 'turnos', 'profile'];
   if (areaId === 'diagnostics') return ['diagnostics', 'profile'];
   if (areaId === 'medicinas') return ['medicinas', 'profile'];
   if (SUPPORT_AREAS.has(areaId)) return navItems.map((item) => item.id).concat('profile');
@@ -741,6 +761,7 @@ function navSymbol(id) {
     consultation: '<path d="M4 4.5h12v9H9l-4 3v-3H4z"/><path d="M7 8h6M7 10.5h4"/>',
     records: '<path d="M5 3.5h10v13H5zM8 7h4M8 10h4M8 13h3"/>',
     diagnostics: '<path d="M6 3.5v4l3 3v5.5a2 2 0 0 0 2 2h3a2 2 0 0 0 2-2v-5.5l-3-3v-4"/><path d="M6 3.5h7M9 13h6"/>',
+    turnos: '<rect x="3" y="5" width="14" height="12" rx="2"/><path d="M3 9.5h14M7 3v4M13 3v4"/>',
     medicinas: '<path d="M6.5 4.5a3.5 3.5 0 0 1 5 0l4 4a3.5 3.5 0 0 1-5 5l-4-4a3.5 3.5 0 0 1 0-5z"/><path d="M8.5 6.5l5 5"/>',
   };
   return `<svg viewBox="0 0 20 20" aria-hidden="true">${shapes[id]}</svg>`;
@@ -750,6 +771,7 @@ function renderPage() {
   if (state.showAreaSelection) return renderAreaSelectionScreen();
   if (state.page === 'reception') return renderReception();
   if (state.page === 'triage') return renderTriage();
+  if (state.page === 'turnos') return renderTurnos();
   if (state.page === 'profile') return renderProfile();
   if (state.page === 'consultation') {
     if (state.showClinicalHistory) return renderClinicalHistoryScreen();
@@ -2341,6 +2363,161 @@ function renderAreaSelectionScreen() {
     </section>`;
 }
 
+const DEMO_APPOINTMENT_DOCTORS = [
+  { userId: 'DEM-PED-1', fullName: 'Dra. Demo Pediatría', specialty: 'pediatria', totalPatients: 3, patientRegular: 3, patientSporadic: 0 },
+  { userId: 'DEM-TRA-1', fullName: 'Dr. Demo Traumatología', specialty: 'traumatologia', totalPatients: 18, patientRegular: 18, patientSporadic: 0 },
+  { userId: 'DEM-GEN-1', fullName: 'Dr. Demo Medicina General', specialty: 'medicina_general', totalPatients: 20, patientRegular: 20, patientSporadic: 0 },
+];
+
+function appointmentToday() {
+  return new Date().toISOString().slice(0, 10);
+}
+
+function appointmentDoctorsList() {
+  return state.mode === 'supabase' ? (state.doctors ?? []) : DEMO_APPOINTMENT_DOCTORS;
+}
+
+function doctorSpecialtyId(doctor) {
+  return String(doctor?.specialty || (MEDICAL_SPECIALTIES.has(doctor?.dailyArea) ? doctor.dailyArea : '')).trim();
+}
+
+function addDaysIso(iso, days) {
+  const date = new Date(`${iso}T12:00:00Z`);
+  date.setUTCDate(date.getUTCDate() + days);
+  return date.toISOString().slice(0, 10);
+}
+
+function formatAppointmentDay(iso) {
+  return new Date(`${iso}T12:00:00`).toLocaleDateString('es-PE', { weekday: 'short', day: 'numeric', month: 'short' });
+}
+
+function renderTurnos() {
+  const today = appointmentToday();
+  const specialtyOptions = DAILY_AREAS.filter((area) => MEDICAL_SPECIALTIES.has(area.id));
+  if (!MEDICAL_SPECIALTIES.has(state.appointmentSpecialty)) {
+    state.appointmentSpecialty = specialtyOptions.some((area) => area.id === 'pediatria') ? 'pediatria' : specialtyOptions[0]?.id;
+  }
+  const days = Array.from({ length: 7 }, (_, index) => addDaysIso(today, index));
+  if (!days.includes(state.appointmentDate)) state.appointmentDate = today;
+  const selectedDate = state.appointmentDate;
+  const canBook = state.mode !== 'supabase' || ['reception', 'admin'].includes(state.profile?.app_role);
+
+  const specialtyDoctors = appointmentDoctorsList().filter(
+    (doctor) => doctorSpecialtyId(doctor) === state.appointmentSpecialty,
+  );
+  const availabilityOf = (doctor, date) => appointmentAvailability(doctor, state.appointments ?? [], date, today);
+  const totalAvailable = (date) => specialtyDoctors.reduce((sum, doctor) => sum + availabilityOf(doctor, date).available, 0);
+
+  const selectedDoctor = specialtyDoctors.find((doctor) => doctor.userId === state.appointmentDoctorId) ?? null;
+  const selectedDoctorAvailability = selectedDoctor ? availabilityOf(selectedDoctor, selectedDate) : null;
+  const selectedPatient = (state.patients ?? []).find((patient) => patient.id === state.appointmentPatientId) ?? null;
+
+  const searchQuery = String(state.appointmentSearch ?? '').trim().toLocaleLowerCase('es');
+  const patientMatches = searchQuery && !selectedPatient
+    ? state.patients.filter((patient) => `${patient.name} ${patient.document}`.toLocaleLowerCase('es').includes(searchQuery)).slice(0, 6)
+    : [];
+
+  const dayAppointments = (state.appointments ?? [])
+    .filter((item) => item.date === selectedDate && item.specialty === state.appointmentSpecialty
+      && (canBook || item.doctorId === state.session?.user?.id));
+
+  const assignDisabled = !canBook || !selectedPatient || !selectedDoctor || selectedDoctorAvailability?.available <= 0;
+  const assignLabel = !canBook
+    ? 'Solo recepción puede asignar turnos'
+    : !selectedPatient
+      ? 'Selecciona un paciente'
+      : !selectedDoctor
+        ? 'Selecciona un doctor disponible'
+        : selectedDoctorAvailability.available <= 0
+          ? 'Sin cupos para este día'
+          : 'Asignar turno';
+
+  return `
+    <div class="queue-layout consultation-layout">
+      <section class="panel queue-panel" aria-labelledby="turnos-title">
+        <header class="panel-heading">
+          <div><h2 id="turnos-title">Pedir turno</h2><p class="panel-subtitle">${escapeHtml(dailyAreaLabel(state.appointmentSpecialty))} · ${escapeHtml(formatAppointmentDay(selectedDate))}</p></div>
+          <span class="small-count">${totalAvailable(selectedDate)} cupos</span>
+        </header>
+        <div class="field">
+          <label for="appointment-specialty">Especialidad</label>
+          <select class="text-input" id="appointment-specialty">
+            ${specialtyOptions.map((area) => `<option value="${escapeHtml(area.id)}"${area.id === state.appointmentSpecialty ? ' selected' : ''}>${escapeHtml(area.label)}</option>`).join('')}
+          </select>
+        </div>
+        <p class="list-caption">Día del turno (cupos de la especialidad)</p>
+        <div class="appointment-days">
+          ${days.map((date) => {
+            const available = totalAvailable(date);
+            return `<button class="button ${date === selectedDate ? 'button-primary' : 'button-secondary'} appointment-day" type="button" data-action="select-appointment-date" data-date="${date}" aria-pressed="${date === selectedDate}">
+              <span>${escapeHtml(formatAppointmentDay(date))}</span><small>${available > 0 ? `${available} cupos` : 'Sin cupos'}</small>
+            </button>`;
+          }).join('')}
+        </div>
+        ${selectedDate === today && specialtyDoctors.length && totalAvailable(today) === 0
+          ? '<div class="safety-note" role="note"><strong>Hoy no quedan cupos</strong><p>Elige un día siguiente con disponibilidad en la lista de días.</p></div>' : ''}
+        <p class="list-caption">Doctores de ${escapeHtml(dailyAreaLabel(state.appointmentSpecialty))} en el hospital</p>
+        ${specialtyDoctors.length ? `
+          <ul class="doctors-list">${specialtyDoctors.map((doctor) => {
+            const availability = availabilityOf(doctor, selectedDate);
+            const isSelected = selectedDoctor?.userId === doctor.userId;
+            return `<li class="doctor-row${availability.isFull ? ' is-full' : ''}${isSelected ? ' selected' : ''}">
+              <div class="doctor-copy">
+                <strong>Dr(a). ${escapeHtml(doctor.fullName)}</strong>
+                <span class="doctor-area">${escapeHtml(dailyAreaLabel(state.appointmentSpecialty))} · ${escapeHtml(formatAppointmentDay(selectedDate))}</span>
+                <span class="doctor-count">${availability.booked} / ${availability.capacity} pacientes · ${availability.available} cupos libres</span>
+                ${availability.isFull ? '<span class="doctor-full">Cupo completo</span>' : ''}
+              </div>
+              ${canBook
+                ? `<button class="button button-secondary doctor-select" type="button" data-action="select-appointment-doctor" data-doctor-id="${escapeHtml(doctor.userId)}"${availability.isFull ? ' disabled' : ''}>${isSelected ? 'Seleccionado' : 'Asignar aquí'}</button>`
+                : `<span class="status-pill ${availability.isFull ? 'status-negative' : 'status-positive'}">${availability.isFull ? 'Completo' : 'Disponible'}</span>`}
+            </li>`;
+          }).join('')}</ul>` : `
+          <div class="empty-state queue-empty"><p>No hay doctores de esta especialidad registrados en el hospital.</p></div>`}
+      </section>
+      <section class="panel work-panel" aria-labelledby="turno-paciente-title">
+        <div class="work-heading">
+          <div><p class="eyebrow-text">Datos del turno</p><h2 id="turno-paciente-title">${selectedPatient ? escapeHtml(selectedPatient.name) : 'Busca al paciente'}</h2><p class="work-subtitle">${selectedPatient ? `DNI ${escapeHtml(selectedPatient.document)} · ${escapeHtml(patientAge(selectedPatient.birthDate))}` : 'Por nombre o DNI'}</p></div>
+          ${selectedPatient ? '<span class="status-pill status-positive">Paciente listo</span>' : ''}
+        </div>
+        <div class="field">
+          <label for="appointment-query">Buscar paciente por nombre o DNI</label>
+          <input class="text-input" id="appointment-query" name="query" type="search" value="${escapeHtml(state.appointmentSearch ?? '')}" placeholder="Escribe nombre o DNI" autocomplete="off" aria-label="Buscar paciente por nombre o DNI">
+        </div>
+        ${patientMatches.length ? `
+          <p class="list-caption">Coincidencias</p>
+          <ul class="consult-results">${patientMatches.map((patient) => `
+            <li class="consult-row">
+              <span class="patient-initial" aria-hidden="true">${escapeHtml(patient.name.charAt(0))}</span>
+              <span class="consult-row-copy"><strong>${escapeHtml(patient.name)}</strong><small>${escapeHtml(patient.document)} · ${escapeHtml(patientAge(patient.birthDate))}</small></span>
+              <span class="consult-row-actions"><button class="button button-secondary consult-row-action" type="button" data-action="select-appointment-patient" data-patient-id="${escapeHtml(patient.id)}">Elegir</button></span>
+            </li>`).join('')}</ul>` : ''}
+        ${searchQuery && !selectedPatient && !patientMatches.length ? '<p class="empty-inline">Sin coincidencias para esa búsqueda.</p>' : ''}
+        <div class="field">
+          <label for="appointment-motive">Motivo (opcional)</label>
+          <input class="text-input" id="appointment-motive" name="motive" type="text" value="${escapeHtml(state.appointmentMotive ?? '')}" placeholder="Motivo de la consulta" autocomplete="off">
+        </div>
+        <p class="form-message" role="alert">${selectedDoctor ? `Turno con Dr(a). ${escapeHtml(selectedDoctor.fullName)} · ${escapeHtml(formatAppointmentDay(selectedDate))}` : ''}</p>
+        <div class="form-actions">
+          <button class="button button-primary" type="button" data-action="assign-appointment"${assignDisabled ? ' disabled' : ''}>${assignLabel}</button>
+        </div>
+        <p class="list-caption">Turnos de ${escapeHtml(dailyAreaLabel(state.appointmentSpecialty))} · ${escapeHtml(formatAppointmentDay(selectedDate))}</p>
+        ${dayAppointments.length ? `
+          <ul class="consult-results">${dayAppointments.map((appointment) => {
+            const patient = (state.patients ?? []).find((item) => item.id === appointment.patientId);
+            return `<li class="consult-row">
+              <span class="patient-initial" aria-hidden="true">${escapeHtml(patient?.name?.charAt(0) ?? '?')}</span>
+              <span class="consult-row-copy"><strong>${escapeHtml(patient?.name ?? 'Ficha no disponible')}</strong><small>${escapeHtml(patient?.document ?? '')} · Dr(a). ${escapeHtml(staffName(appointment.doctorId))}${appointment.motive ? ` · ${escapeHtml(appointment.motive)}` : ''}</small></span>
+              <span class="consult-row-actions">
+                <span class="status-pill ${appointment.status === 'scheduled' ? 'status-positive' : 'status-neutral'}">${appointment.status === 'scheduled' ? 'Programado' : 'Cancelado'}</span>
+                ${canBook && appointment.status === 'scheduled' ? `<button class="button button-secondary consult-row-action" type="button" data-action="cancel-appointment" data-appointment-id="${escapeHtml(appointment.id)}">Cancelar</button>` : ''}
+              </span>
+            </li>`;
+          }).join('')}</ul>` : '<p class="empty-inline">No hay turnos programados para este día y especialidad.</p>'}
+      </section>
+    </div>`;
+}
+
 function renderRecords() {
   const records = state.encounters
     .filter((encounter) => encounter.status === 'closed')
@@ -2424,15 +2601,19 @@ function friendlySupabaseError(error) {
 }
 
 async function refreshRemoteWorkspace() {
-  const [workspace, staffDirectory, staffWithAssignments] = await Promise.all([
+  const [workspace, staffDirectory, staffWithAssignments, doctors, appointments] = await Promise.all([
     repository.getWorkspace(),
     repository.getStaffDirectory().catch(() => ({})),
     repository.getStaffWithDailyAssignments().catch(() => []),
+    repository.getDoctorsWithQuota().catch(() => []),
+    repository.getAppointments().catch(() => []),
   ]);
   state.patients = workspace.patients;
   state.encounters = workspace.encounters;
   state.diagnosticOrders = workspace.diagnosticOrders;
   state.prescriptions = workspace.prescriptions ?? [];
+  state.doctors = Array.isArray(doctors) ? doctors : [];
+  state.appointments = Array.isArray(appointments) ? appointments : [];
   state.staffProfiles = { ...staffDirectory };
   state.staffDirectory = Array.isArray(staffWithAssignments) ? staffWithAssignments : [];
   if (state.session?.user?.id) {
@@ -2798,6 +2979,88 @@ root.addEventListener('click', async (event) => {
   if (action === 'cancel-new-patient') {
     state.showPatientForm = false;
     renderShell();
+  }
+  if (action === 'select-appointment-date') {
+    state.appointmentDate = button.dataset.date;
+    state.appointmentDoctorId = null;
+    renderShell();
+    return;
+  }
+  if (action === 'select-appointment-doctor') {
+    state.appointmentDoctorId = button.dataset.doctorId;
+    renderShell();
+    return;
+  }
+  if (action === 'select-appointment-patient') {
+    state.appointmentPatientId = button.dataset.patientId;
+    state.appointmentSearch = '';
+    renderShell();
+    return;
+  }
+  if (action === 'assign-appointment') {
+    const patient = (state.patients ?? []).find((item) => item.id === state.appointmentPatientId);
+    const doctor = appointmentDoctorsList().find(
+      (item) => item.userId === state.appointmentDoctorId
+        && doctorSpecialtyId(item) === state.appointmentSpecialty,
+    );
+    if (!patient || !doctor) {
+      state.toast = 'Selecciona un paciente y un doctor con cupo para asignar el turno.';
+      renderShell();
+      return;
+    }
+    const availability = appointmentAvailability(doctor, state.appointments ?? [], state.appointmentDate, appointmentToday());
+    if (availability.available <= 0) {
+      state.toast = 'Ese doctor ya no tiene cupos para el día elegido.';
+      renderShell();
+      return;
+    }
+    try {
+      if (state.mode === 'supabase') {
+        await repository.createAppointment({
+          patientId: patient.id,
+          doctorId: doctor.userId,
+          specialty: state.appointmentSpecialty,
+          date: state.appointmentDate,
+          motive: String(state.appointmentMotive ?? '').trim(),
+        });
+        await refreshRemoteWorkspace();
+      } else {
+        state.appointments = [...(state.appointments ?? []), {
+          id: `TUR-DEMO-${Date.now()}`,
+          patientId: patient.id,
+          doctorId: doctor.userId,
+          specialty: state.appointmentSpecialty,
+          date: state.appointmentDate,
+          status: 'scheduled',
+          motive: String(state.appointmentMotive ?? '').trim(),
+        }];
+      }
+      state.toast = `Turno asignado: ${patient.name} con Dr(a). ${doctor.fullName} el ${formatAppointmentDay(state.appointmentDate)}.`;
+      state.appointmentPatientId = null;
+      state.appointmentSearch = '';
+      state.appointmentMotive = '';
+    } catch (error) {
+      showActionError(null, error);
+    }
+    renderShell();
+    return;
+  }
+  if (action === 'cancel-appointment') {
+    try {
+      if (state.mode === 'supabase') {
+        await repository.cancelAppointment(button.dataset.appointmentId);
+        await refreshRemoteWorkspace();
+      } else {
+        state.appointments = (state.appointments ?? []).map(
+          (item) => item.id === button.dataset.appointmentId ? { ...item, status: 'cancelled' } : item,
+        );
+      }
+      state.toast = 'Turno cancelado.';
+    } catch (error) {
+      showActionError(null, error);
+    }
+    renderShell();
+    return;
   }
   if (action === 'clear-search') {
     state.search = '';
@@ -3758,6 +4021,30 @@ root.addEventListener('input', (event) => {
       input.setSelectionRange(end, end);
     }
   }
+  if (event.target.id === 'appointment-specialty') {
+    state.appointmentSpecialty = event.target.value;
+    state.appointmentDoctorId = null;
+    renderShell();
+    const caret = document.querySelector('#appointment-specialty');
+    caret?.focus();
+    return;
+  }
+  if (event.target.id === 'appointment-query') {
+    const caret = event.target.selectionStart ?? event.target.value.length;
+    state.appointmentSearch = event.target.value;
+    state.appointmentPatientId = null;
+    renderShell();
+    const input = document.querySelector('#appointment-query');
+    if (input) {
+      input.focus();
+      input.setSelectionRange(caret, caret);
+    }
+    return;
+  }
+  if (event.target.id === 'appointment-motive') {
+    state.appointmentMotive = event.target.value;
+    return;
+  }
   if (event.target.id === 'consultation-query') {
     const caret = event.target.selectionStart ?? event.target.value.length;
     state.consultSearch = event.target.value;
@@ -3772,6 +4059,13 @@ root.addEventListener('input', (event) => {
 });
 
 root.addEventListener('change', async (event) => {
+  if (event.target.id === 'appointment-specialty') {
+    state.appointmentSpecialty = event.target.value;
+    state.appointmentDoctorId = null;
+    renderShell();
+    document.querySelector('#appointment-specialty')?.focus();
+    return;
+  }
   if (event.target.matches('[data-profile-job]')) {
     const otherField = document.querySelector('#profile-job-other-field');
     if (otherField) otherField.hidden = event.target.value !== 'Otro';

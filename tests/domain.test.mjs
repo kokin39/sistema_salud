@@ -18,6 +18,7 @@ import {
   validateTriage,
   validateProfileForm,
   resolveJobTitle,
+  appointmentAvailability,
 } from '../domain.mjs';
 
 test('patient registration rejects an existing DNI, including whitespace differences', () => {
@@ -178,4 +179,24 @@ test('profile form accepts listed cargos and trims free-text cargo', () => {
   );
   assert.equal(resolveJobTitle({ job: 'Otro', jobOther: '  Investigación  ' }), 'Investigación');
   assert.equal(resolveJobTitle({ job: 'Enfermera / Enfermero', jobOther: 'ignorado' }), 'Enfermera / Enfermero');
+});
+
+test('appointment availability counts encounters of today plus booked appointments', () => {
+  const doctor = { userId: 'doc-1', totalPatients: 20 };
+  const appointments = [
+    { doctorId: 'doc-1', date: '2026-12-28', status: 'scheduled' },
+    { doctorId: 'doc-1', date: '2026-12-28', status: 'cancelled' },
+    { doctorId: 'doc-1', date: '2026-12-29', status: 'scheduled' },
+    { doctorId: 'otro', date: '2026-12-28', status: 'scheduled' },
+  ];
+
+  const today = appointmentAvailability(doctor, appointments, '2026-12-28', '2026-12-28');
+  assert.deepEqual(today, { capacity: 22, booked: 21, available: 1, isFull: false });
+
+  const tomorrow = appointmentAvailability(doctor, appointments, '2026-12-29', '2026-12-28');
+  assert.deepEqual(tomorrow, { capacity: 22, booked: 1, available: 21, isFull: false });
+
+  const full = appointmentAvailability({ userId: 'doc-1', totalPatients: 22 }, [], '2026-12-28', '2026-12-28');
+  assert.equal(full.isFull, true);
+  assert.equal(full.available, 0);
 });
