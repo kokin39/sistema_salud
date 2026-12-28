@@ -2853,11 +2853,20 @@ function scheduleWorkspaceRefresh() {
 function startWorkspaceRealtime() {
   if (!supabase || workspaceChannel) return;
   try {
-    workspaceChannel = supabase.channel('workspace-schedules')
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'doctor_schedules' }, scheduleWorkspaceRefresh)
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'doctor_weekly_schedules' }, scheduleWorkspaceRefresh)
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'appointments' }, scheduleWorkspaceRefresh)
-      .subscribe();
+    workspaceChannel = supabase.channel('workspace-realtime');
+    const realtimeTables = [
+      'staff_profiles', 'patients', 'encounters', 'triage_records', 'consultation_records',
+      'diagnostic_orders', 'prescriptions', 'daily_staff_assignments',
+      'doctor_schedules', 'doctor_weekly_schedules', 'appointments',
+    ];
+    for (const table of realtimeTables) {
+      workspaceChannel = workspaceChannel.on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table },
+        scheduleWorkspaceRefresh,
+      );
+    }
+    workspaceChannel.subscribe();
   } catch {
     workspaceChannel = null;
   }
