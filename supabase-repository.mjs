@@ -125,6 +125,7 @@ export function mapAppointment(row) {
     doctorId: row.doctor_id,
     specialty: row.specialty,
     date: row.appointment_date,
+    time: row.appointment_time ?? '08:00',
     status: row.status,
     motive: row.motive ?? '',
     createdBy: row.created_by ?? null,
@@ -523,7 +524,7 @@ export function createSupabaseRepository(client) {
       const today = new Date().toISOString().slice(0, 10);
       const rows = await fetchAllPages(() => client
         .from('appointments')
-        .select('id, patient_id, doctor_id, specialty, appointment_date, status, motive, created_by')
+        .select('id, patient_id, doctor_id, specialty, appointment_date, appointment_time, status, motive, created_by')
         .gte('appointment_date', today)
         .order('appointment_date'));
       return rows.map(mapAppointment);
@@ -537,9 +538,10 @@ export function createSupabaseRepository(client) {
           doctor_id: fields.doctorId,
           specialty: fields.specialty,
           appointment_date: fields.date,
+          appointment_time: fields.time || '08:00',
           motive: fields.motive || null,
         })
-        .select('id, patient_id, doctor_id, specialty, appointment_date, status, motive, created_by')
+        .select('id, patient_id, doctor_id, specialty, appointment_date, appointment_time, status, motive, created_by')
         .single();
       if (error) throw error;
       return mapAppointment(data);

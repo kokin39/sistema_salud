@@ -83,6 +83,7 @@ const state = {
   appointmentDoctorId: null,
   appointmentSearch: '',
   appointmentMotive: '',
+  appointmentTime: '08:00',
   showAreaSelection: false,
   signupMode: false,
   signupError: '',
@@ -2413,6 +2414,17 @@ function renderTurnos() {
 
   const selectedDoctor = specialtyDoctors.find((doctor) => doctor.userId === state.appointmentDoctorId) ?? null;
   const selectedDoctorAvailability = selectedDoctor ? availabilityOf(selectedDoctor, selectedDate) : null;
+  const timeSlots = Array.from({ length: 20 }, (_, index) => {
+    const hour = 8 + Math.floor(index / 2);
+    return `${String(hour).padStart(2, '0')}:${index % 2 ? '30' : '00'}`;
+  });
+  if (!timeSlots.includes(state.appointmentTime)) state.appointmentTime = '08:00';
+  const takenTimes = new Set(selectedDoctor
+    ? (state.appointments ?? [])
+      .filter((item) => item.doctorId === selectedDoctor.userId && item.date === selectedDate && item.status === 'scheduled')
+      .map((item) => String(item.time ?? '08:00').slice(0, 5))
+    : []);
+  const slotTaken = Boolean(selectedDoctor && takenTimes.has(state.appointmentTime));
   const selectedPatient = (state.patients ?? []).find((patient) => patient.id === state.appointmentPatientId) ?? null;
 
   const searchQuery = String(state.appointmentSearch ?? '').trim().toLocaleLowerCase('es');
@@ -2424,7 +2436,7 @@ function renderTurnos() {
     .filter((item) => item.date === selectedDate && item.specialty === state.appointmentSpecialty
       && (canBook || item.doctorId === state.session?.user?.id));
 
-  const assignDisabled = !canBook || !selectedPatient || !selectedDoctor || selectedDoctorAvailability?.available <= 0;
+  const assignDisabled = !canBook || !selectedPatient || !selectedDoctor || selectedDoctorAvailability?.available <= 0 || slotTaken;
   const assignLabel = !canBook
     ? 'Solo recepción puede asignar turnos'
     : !selectedPatient
@@ -2433,7 +2445,9 @@ function renderTurnos() {
         ? 'Selecciona un doctor disponible'
         : selectedDoctorAvailability.available <= 0
           ? 'Sin cupos para este día'
-          : 'Asignar turno';
+          : slotTaken
+            ? 'Ese horario ya está ocupado'
+            : 'Asignar turno';
 
   return `
     <div class="queue-layout consultation-layout">
@@ -2495,9 +2509,14 @@ function renderTurnos() {
               <span class="consult-row-copy"><strong>${escapeHtml(patient.name)}</strong><small>${escapeHtml(patient.document)} · ${escapeHtml(patientAge(patient.birthDate))}</small></span>
               <span class="consult-row-actions"><button class="button button-secondary consult-row-action" type="button" data-action="select-appointment-patient" data-patient-id="${escapeHtml(patient.id)}">Elegir</button></span>
             </li>`).join('')}</ul>` : ''}
-        ${searchQuery && !selectedPatient && !patientMatches.length ? `
-          <p class="empty-inline">Sin coincidencias para esa búsqueda.</p>
-          ${canBook ? '<div class="form-actions"><button class="button button-secondary" type="button" data-action="create-patient-for-turno">Crear ficha en Recepción</button></div>' : ''}` : ''}
+        ${searchQuery && !selectedPatient && !patientMatches.length ? '<p class="empty-inline">Sin coincidencias para esa búsqueda. La ficha se crea primero en Recepción.</p>' : ''}
+        <div class="field">
+          <label for="appointment-time">Hora de atención</label>
+          <select class="text-input" id="appointment-time" name="time">
+            ${timeSlots.map((slot) => `<option value="${slot}"${slot === state.appointmentTime ? ' selected' : ''}${takenTimes.has(slot) ? ' disabled' : ''}>${slot}${takenTimes.has(slot) ? ' (ocupado)' : ''}</option>`).join('')}
+          </select>
+          <span class="field-hint">Los horarios ya ocupados por el doctor elegido aparecen deshabilitados.</span>
+        </div>
         <div class="field">
           <label for="appointment-motive">Motivo (opcional)</label>
           <input class="text-input" id="appointment-motive" name="motive" type="text" value="${escapeHtml(state.appointmentMotive ?? '')}" placeholder="Motivo de la consulta" autocomplete="off">
@@ -2512,7 +2531,7 @@ function renderTurnos() {
             const patient = (state.patients ?? []).find((item) => item.id === appointment.patientId);
             return `<li class="consult-row">
               <span class="patient-initial" aria-hidden="true">${escapeHtml(patient?.name?.charAt(0) ?? '?')}</span>
-              <span class="consult-row-copy"><strong>${escapeHtml(patient?.name ?? 'Ficha no disponible')}</strong><small>${escapeHtml(patient?.document ?? '')} · Dr(a). ${escapeHtml(staffName(appointment.doctorId))}${appointment.motive ? ` · ${escapeHtml(appointment.motive)}` : ''}</small></span>
+              <span class="consult-row-copy"><strong>${escapeHtml(patient?.name ?? 'Ficha no disponible')}</strong><small>${escapeHtml(patient?.document ?? '')} · Dr(a). ${escapeHtml(staffName(appointment.doctorId))} · ${escapeHtml(String(appointment.time ?? '08:00').slice(0, 5))}${appointment.motive ? ` · ${escapeHtml(appointment.motive)}` : ''}</small></span>
               <span class="consult-row-actions">
                 <span class="status-pill ${appointment.status === 'scheduled' ? 'status-positive' : 'status-neutral'}">${appointment.status === 'scheduled' ? 'Programado' : 'Cancelado'}</span>
                 ${canBook && appointment.status === 'scheduled' ? `<button class="button button-secondary consult-row-action" type="button" data-action="cancel-appointment" data-appointment-id="${escapeHtml(appointment.id)}">Cancelar</button>` : ''}
@@ -2985,15 +3004,6 @@ root.addEventListener('click', async (event) => {
     state.showPatientForm = false;
     renderShell();
   }
-  if (action === 'create-patient-for-turno') {
-    state.selectedPatientId = null;
-    navigate('reception');
-    state.showPatientForm = true;
-    state.toast = '';
-    renderShell();
-    document.querySelector('#patient-name')?.focus();
-    return;
-  }
   if (action === 'select-appointment-date') {
     state.appointmentDate = button.dataset.date;
     state.appointmentDoctorId = null;
@@ -3028,6 +3038,15 @@ root.addEventListener('click', async (event) => {
       renderShell();
       return;
     }
+    const slotTaken = (state.appointments ?? []).some(
+      (item) => item.doctorId === doctor.userId && item.date === state.appointmentDate
+        && item.status === 'scheduled' && String(item.time ?? '08:00').slice(0, 5) === state.appointmentTime,
+    );
+    if (slotTaken) {
+      state.toast = 'Ese horario ya está ocupado para el doctor elegido.';
+      renderShell();
+      return;
+    }
     try {
       if (state.mode === 'supabase') {
         await repository.createAppointment({
@@ -3035,6 +3054,7 @@ root.addEventListener('click', async (event) => {
           doctorId: doctor.userId,
           specialty: state.appointmentSpecialty,
           date: state.appointmentDate,
+          time: state.appointmentTime,
           motive: String(state.appointmentMotive ?? '').trim(),
         });
         await refreshRemoteWorkspace();
@@ -3045,11 +3065,12 @@ root.addEventListener('click', async (event) => {
           doctorId: doctor.userId,
           specialty: state.appointmentSpecialty,
           date: state.appointmentDate,
+          time: state.appointmentTime,
           status: 'scheduled',
           motive: String(state.appointmentMotive ?? '').trim(),
         }];
       }
-      state.toast = `Turno asignado: ${patient.name} con Dr(a). ${doctor.fullName} el ${formatAppointmentDay(state.appointmentDate)}.`;
+      state.toast = `Turno asignado: ${patient.name} con Dr(a). ${doctor.fullName} el ${formatAppointmentDay(state.appointmentDate)} a las ${state.appointmentTime}.`;
       state.appointmentPatientId = null;
       state.appointmentSearch = '';
       state.appointmentMotive = '';
@@ -4057,6 +4078,12 @@ root.addEventListener('input', (event) => {
   }
   if (event.target.id === 'appointment-motive') {
     state.appointmentMotive = event.target.value;
+    return;
+  }
+  if (event.target.id === 'appointment-time') {
+    state.appointmentTime = event.target.value;
+    renderShell();
+    document.querySelector('#appointment-time')?.focus();
     return;
   }
   if (event.target.id === 'consultation-query') {

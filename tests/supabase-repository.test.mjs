@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   createSupabaseRepository,
+  mapAppointment,
   mapDiagnosticOrder,
   mapEncounter,
   mapPatient,
@@ -101,6 +102,31 @@ test('diagnostic order rows map result workflow fields without inventing missing
   assert.equal(order.resultSummary, '');
   assert.equal(order.resultDetails, '');
   assert.equal(order.status, 'ordered');
+});
+
+test('appointment rows map date and attention time', () => {
+  const appointment = mapAppointment({
+    id: 'turno-1',
+    patient_id: 'patient-1',
+    doctor_id: 'doctor-1',
+    specialty: 'pediatria',
+    appointment_date: '2026-12-29',
+    appointment_time: '09:30:00',
+    status: 'scheduled',
+    motive: null,
+    created_by: 'recepcion-1',
+  });
+  assert.deepEqual(appointment, {
+    id: 'turno-1',
+    patientId: 'patient-1',
+    doctorId: 'doctor-1',
+    specialty: 'pediatria',
+    date: '2026-12-29',
+    time: '09:30:00',
+    status: 'scheduled',
+    motive: '',
+    createdBy: 'recepcion-1',
+  });
 });
 
 test('diagnostic repository uses the guarded lifecycle RPCs', async () => {
