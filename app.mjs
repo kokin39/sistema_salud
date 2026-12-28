@@ -2837,6 +2837,43 @@ function startWorkspaceAutoRefresh() {
   }
 }
 
+// Realtime verdadero: cambios de cronograma/turnos en otras sesiones se
+// reflejan en <1s (el polling de 20s queda como respaldo).
+let workspaceChannel = null;
+let workspaceRefreshDebounce = null;
+
+function scheduleWorkspaceRefresh() {
+  if (workspaceRefreshDebounce) return;
+  workspaceRefreshDebounce = setTimeout(() => {
+    workspaceRefreshDebounce = null;
+    void refreshWorkspaceQuietly();
+  }, 400);
+}
+
+function startWorkspaceRealtime() {
+  if (!supabase || workspaceChannel) return;
+  try {
+    workspaceChannel = supabase.channel('workspace-schedules')
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'doctor_schedules' }, scheduleWorkspaceRefresh)
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'doctor_weekly_schedules' }, scheduleWorkspaceRefresh)
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'appointments' }, scheduleWorkspaceRefresh)
+      .subscribe();
+  } catch {
+    workspaceChannel = null;
+  }
+}
+
+function stopWorkspaceRealtime() {
+  if (workspaceRefreshDebounce) {
+    clearTimeout(workspaceRefreshDebounce);
+    workspaceRefreshDebounce = null;
+  }
+  if (workspaceChannel && supabase) {
+    void supabase.removeChannel(workspaceChannel);
+    workspaceChannel = null;
+  }
+}
+
 function stopWorkspaceAutoRefresh() {
   if (workspaceAutoRefreshTimer) {
     clearInterval(workspaceAutoRefreshTimer);
@@ -2862,6 +2899,7 @@ async function activateSession(session) {
     if (state.profile.app_role !== 'pending') {
       await refreshRemoteWorkspace();
       startWorkspaceAutoRefresh();
+      startWorkspaceRealtime();
     } else {
       state.patients = [];
       state.encounters = [];
@@ -2896,6 +2934,7 @@ async function initializeSupabase() {
 
 async function signOut() {
   stopWorkspaceAutoRefresh();
+  stopWorkspaceRealtime();
   try {
     const { error } = await supabase.auth.signOut();
     if (error) throw error;
