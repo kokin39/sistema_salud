@@ -362,7 +362,7 @@ function renderLogin() {
 }
 
 function renderSignup() {
-  return `
+  root.innerHTML = `
     <main class="auth-page">
       <div class="auth-shell">
         <span class="brand auth-brand">
