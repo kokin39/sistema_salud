@@ -90,6 +90,7 @@ const state = {
   scheduleWeekStart: Number(localStorage.getItem('schedules.weekStart')) || 4,
   appointmentSpecialty: 'pediatria',
   appointmentDate: new Date().toISOString().slice(0, 10),
+  calendarMonth: new Date().toISOString().slice(0, 7),
   appointmentPatientId: null,
   appointmentDoctorId: null,
   appointmentSearch: '',
@@ -2532,6 +2533,12 @@ function doctorSpecialtyId(doctor) {
   return String(doctor?.specialty || (MEDICAL_SPECIALTIES.has(doctor?.dailyArea) ? doctor.dailyArea : '')).trim();
 }
 
+function addMonthsToYearMonth(yearMonth, delta) {
+  const [year, month] = String(yearMonth).split('-').map(Number);
+  const date = new Date(Date.UTC(year, month - 1 + delta, 1));
+  return `${date.getUTCFullYear()}-${String(date.getUTCMonth() + 1).padStart(2, '0')}`;
+}
+
 function addDaysIso(iso, days) {
   const date = new Date(`${iso}T12:00:00Z`);
   date.setUTCDate(date.getUTCDate() + days);
@@ -2549,7 +2556,7 @@ function renderTurnos() {
     state.appointmentSpecialty = specialtyOptions.some((area) => area.id === 'pediatria') ? 'pediatria' : specialtyOptions[0]?.id;
   }
   const days = Array.from({ length: 7 }, (_, index) => addDaysIso(today, index));
-  if (!days.includes(state.appointmentDate)) state.appointmentDate = today;
+  if (!state.appointmentDate || state.appointmentDate < today) state.appointmentDate = today;
   const selectedDate = state.appointmentDate;
   const canBook = state.mode !== 'supabase' || ['reception', 'admin'].includes(state.profile?.app_role);
 
@@ -2561,6 +2568,18 @@ function renderTurnos() {
     (sum, doctor) => sum + (scheduleForDoctor(doctor.userId, date) ? availabilityOf(doctor, date).available : 0),
     0,
   );
+  const calendarMonth = /^\d{4}-\d{2}$/.test(state.calendarMonth ?? '') ? state.calendarMonth : today.slice(0, 7);
+  state.calendarMonth = calendarMonth;
+  const [calYear, calMonthNum] = calendarMonth.split('-').map(Number);
+  const calLeading = isoWeekday(`${calendarMonth}-01`) - 1;
+  const calDates = Array.from(
+    { length: new Date(Date.UTC(calYear, calMonthNum, 0)).getUTCDate() },
+    (_, index) => `${calendarMonth}-${String(index + 1).padStart(2, '0')}`,
+  );
+  const calLabel = new Date(`${calendarMonth}-15T12:00:00`)
+    .toLocaleDateString('es-PE', { month: 'long', year: 'numeric' });
+  const canPrevMonth = calendarMonth > today.slice(0, 7);
+  const canNextMonth = calendarMonth < addMonthsToYearMonth(today.slice(0, 7), 2);
 
   const selectedDoctor = specialtyDoctors.find((doctor) => doctor.userId === state.appointmentDoctorId) ?? null;
   const selectedDoctorAvailability = selectedDoctor ? availabilityOf(selectedDoctor, selectedDate) : null;
@@ -2623,6 +2642,24 @@ function renderTurnos() {
               <span>${escapeHtml(formatAppointmentDay(date))}</span><small>${available > 0 ? `${available} cupos` : 'Sin cupos'}</small>
             </button>`;
           }).join('')}
+        </div>
+        <div class="appointment-calendar">
+          <div class="calendar-head">
+            <button class="button button-secondary" type="button" data-action="calendar-prev-month" aria-label="Mes anterior"${canPrevMonth ? '' : ' disabled'}>‹</button>
+            <span class="calendar-title">${escapeHtml(calLabel)}</span>
+            <button class="button button-secondary" type="button" data-action="calendar-next-month" aria-label="Mes siguiente"${canNextMonth ? '' : ' disabled'}>›</button>
+          </div>
+          <div class="calendar-grid" role="group" aria-label="Calendario de disponibilidad de turnos">
+            ${['Lun', 'Mar', 'Mié', 'Jue', 'Vie', 'Sáb', 'Dom'].map((day) => `<span class="calendar-weekday">${day}</span>`).join('')}
+            ${Array.from({ length: calLeading }, () => '<span class="calendar-empty"></span>').join('')}
+            ${calDates.map((date) => {
+              const available = totalAvailable(date);
+              const isPast = date < today;
+              const isSelected = date === selectedDate;
+              return `<button type="button" class="calendar-day${isSelected ? ' is-selected' : ''}${available > 0 && !isPast ? ' has-availability' : ''}" data-action="select-appointment-date" data-date="${date}" aria-pressed="${isSelected}"${isPast ? ' disabled' : ''} aria-label="${escapeHtml(formatAppointmentDay(date))}: ${available > 0 ? `${available} cupos libres` : 'sin cupos'}"><span>${Number(date.slice(8))}</span><small>${isPast ? '—' : available > 0 ? available : '—'}</small></button>`;
+            }).join('')}
+          </div>
+          <p class="field-hint">El número bajo el día son los cupos libres de la especialidad. Puedes reservar hasta con 2 meses de anticipación.</p>
         </div>
         ${selectedDate === today && specialtyDoctors.length && totalAvailable(today) === 0
           ? '<div class="safety-note" role="note"><strong>Hoy no quedan cupos</strong><p>Elige un día siguiente con disponibilidad en la lista de días.</p></div>' : ''}
@@ -3304,8 +3341,19 @@ root.addEventListener('click', async (event) => {
     renderShell();
     return;
   }
+  if (action === 'calendar-prev-month') {
+    state.calendarMonth = addMonthsToYearMonth(state.calendarMonth || appointmentToday().slice(0, 7), -1);
+    renderShell();
+    return;
+  }
+  if (action === 'calendar-next-month') {
+    state.calendarMonth = addMonthsToYearMonth(state.calendarMonth || appointmentToday().slice(0, 7), 1);
+    renderShell();
+    return;
+  }
   if (action === 'select-appointment-date') {
     state.appointmentDate = button.dataset.date;
+    state.calendarMonth = button.dataset.date.slice(0, 7);
     state.appointmentDoctorId = null;
     renderShell();
     return;
