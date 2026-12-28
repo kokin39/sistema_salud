@@ -692,6 +692,8 @@ body:has(.study-image-screen[data-maximized="true"]) { overflow: hidden; }
   font-weight: 600;
 }
 
+.schedule-pill { background: #dcecef; color: #0d5563; margin-right: 6px; white-space: nowrap; }
+
 .doctor-full {
   font-size: 0.75rem;
   color: var(--negative);

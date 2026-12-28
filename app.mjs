@@ -2624,7 +2624,7 @@ function renderTurnos() {
                 <strong>Dr(a). ${escapeHtml(doctor.fullName)}</strong>
                 <span class="doctor-area">${escapeHtml(dailyAreaLabel(state.appointmentSpecialty))} · ${escapeHtml(formatAppointmentDay(selectedDate))}</span>
                 <span class="doctor-count">${schedule
-                  ? `${escapeHtml(shiftLabel(schedule.shift))} · atiende ${escapeHtml(schedule.startTime)}–${escapeHtml(schedule.endTime)} · ${availability.booked}/${availability.capacity} pacientes · ${available} cupos libres`
+                  ? `<span class="status-pill schedule-pill">${escapeHtml(shiftLabel(schedule.shift))} · ${escapeHtml(schedule.startTime)}–${escapeHtml(schedule.endTime)}</span> ${availability.booked}/${availability.capacity} pacientes · ${available} cupos libres`
                   : 'Sin horario registrado este día · no atiende'}</span>
                 ${!schedule ? '<span class="doctor-full">Sin horario</span>' : availability.isFull ? '<span class="doctor-full">Cupo completo</span>' : ''}
               </div>
@@ -2664,7 +2664,7 @@ function renderTurnos() {
           <label for="appointment-motive">Motivo (opcional)</label>
           <input class="text-input" id="appointment-motive" name="motive" type="text" value="${escapeHtml(state.appointmentMotive ?? '')}" placeholder="Motivo de la consulta" autocomplete="off">
         </div>
-        <p class="form-message" role="alert">${selectedDoctor ? `Turno con Dr(a). ${escapeHtml(selectedDoctor.fullName)} · ${escapeHtml(formatAppointmentDay(selectedDate))}` : ''}</p>
+        <p class="form-message" role="alert">${selectedDoctor ? `Turno con Dr(a). ${escapeHtml(selectedDoctor.fullName)} · ${escapeHtml(formatAppointmentDay(selectedDate))}${selectedSchedule ? ` · ${escapeHtml(shiftLabel(selectedSchedule.shift))} ${escapeHtml(selectedSchedule.startTime)}–${escapeHtml(selectedSchedule.endTime)}` : ' · Sin horario este día'}` : ''}</p>
         <div class="form-actions">
           <button class="button button-primary" type="button" data-action="assign-appointment"${assignDisabled ? ' disabled' : ''}>${assignLabel}</button>
         </div>
