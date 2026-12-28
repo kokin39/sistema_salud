@@ -315,6 +315,11 @@ export function normalizeDocument(value) {
   return String(value ?? '').replace(/\s+/g, '').toUpperCase();
 }
 
+export function isDoctorJobTitle(jobTitle) {
+  const normalized = String(jobTitle ?? '').trim().toLowerCase();
+  return ['doctor / médico', 'doctor', 'médico', 'medico'].includes(normalized);
+}
+
 export function validateProfileForm(fields) {
   const errors = {};
   const firstName = String(fields.firstName ?? '').trim();
@@ -328,8 +333,10 @@ export function validateProfileForm(fields) {
   if (!job) errors.job = 'Selecciona tu cargo.';
   else if (!JOB_TITLES.includes(job)) errors.job = 'Selecciona un cargo de la lista.';
   else if (job === 'Otro' && jobOther.length < 3) errors.jobOther = 'Escribe el nombre de tu cargo.';
-  if (!specialty) errors.specialty = 'Selecciona tu especialidad médica.';
-  else if (!MEDICAL_SPECIALTIES.has(specialty)) errors.specialty = 'Selecciona una especialidad válida.';
+  // La especialidad solo es obligatoria para médicos; otros cargos
+  // (digitador de recepción/turnos, enfermería, etc.) pueden dejarla vacía.
+  if (isDoctorJobTitle(job) && !specialty) errors.specialty = 'Selecciona tu especialidad médica.';
+  else if (specialty && !MEDICAL_SPECIALTIES.has(specialty)) errors.specialty = 'Selecciona una especialidad válida.';
 
   return errors;
 }

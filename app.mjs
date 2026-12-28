@@ -25,6 +25,7 @@ import {
   validateTriage,
   JOB_TITLES,
   resolveJobTitle,
+  isDoctorJobTitle,
   viewsForJobTitle,
   dailyAreaLabel,
   dispensePrescription,
@@ -407,9 +408,10 @@ function renderSignup() {
             </div>
             <div class="field">
               <label for="signup-specialty">Especialidad médica</label>
-              <select class="text-input" id="signup-specialty" name="specialty" required>
+              <select class="text-input" id="signup-specialty" name="specialty">
                 <option value="">Selecciona una especialidad</option>
                 ${DAILY_AREAS.filter((area) => MEDICAL_SPECIALTIES.has(area.id)).map((area) => `<option value="${escapeHtml(area.id)}">${escapeHtml(area.label)}</option>`).join('')}
+              <span class="field-hint">Obligatoria solo si tu cargo es médico. Digitadores y demás personal pueden dejarla vacía.</span>
               </select>
             </div>
             <p class="form-message" role="alert">${escapeHtml(state.signupError)}</p>
@@ -858,10 +860,11 @@ function renderProfile() {
           </div>
           <div class="field">
             <label for="profile-specialty">Especialidad médica</label>
-            <select class="text-input" id="profile-specialty" name="specialty" required aria-describedby="profile-specialty-error">
+            <select class="text-input" id="profile-specialty" name="specialty" aria-describedby="profile-specialty-hint profile-specialty-error">
               <option value="">Selecciona una especialidad</option>
               ${DAILY_AREAS.filter((area) => MEDICAL_SPECIALTIES.has(area.id)).map((area) => `<option value="${escapeHtml(area.id)}"${specialty === area.id ? ' selected' : ''}>${escapeHtml(area.label)}</option>`).join('')}
             </select>
+            <span class="field-hint" id="profile-specialty-hint">Obligatoria solo si tu cargo es médico. Los demás cargos pueden dejarla vacía.</span>
             <span class="field-error" id="profile-specialty-error" data-error-for="specialty"></span>
           </div>
           <p class="form-message" id="profile-form-message" role="alert"></p>
@@ -3537,8 +3540,8 @@ root.addEventListener('submit', async (event) => {
       submitButton.disabled = false;
       return;
     }
-    if (!specialty) {
-      state.signupError = 'Selecciona tu especialidad.';
+    if (isDoctorJobTitle(job) && !specialty) {
+      state.signupError = 'Selecciona tu especialidad médica.';
       message.textContent = state.signupError;
       submitButton.disabled = false;
       return;
@@ -3553,7 +3556,7 @@ root.addEventListener('submit', async (event) => {
             first_name: firstName,
             last_name: lastName,
             job_title: job,
-            specialty: specialty,
+            specialty: specialty || null,
           },
         },
       });

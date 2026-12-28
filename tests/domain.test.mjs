@@ -159,9 +159,26 @@ test('imaging orders require scheduling before processing and reject skipped sta
 
 test('profile form requires names and a cargo', () => {
   const errors = validateProfileForm({ firstName: '', lastName: ' ', job: '', specialty: '' });
-  assert.deepEqual(Object.keys(errors), ['firstName', 'lastName', 'job', 'specialty']);
+  assert.deepEqual(Object.keys(errors), ['firstName', 'lastName', 'job']);
   assert.equal(errors.firstName, 'Ingresa tus nombres.');
   assert.equal(errors.job, 'Selecciona tu cargo.');
+});
+
+test('specialty is required only for doctor cargos, optional for digitizers', () => {
+  const base = { firstName: 'Ana', lastName: 'Pérez' };
+  // Digitador de recepción/turnos sin especialidad: válido
+  assert.deepEqual(validateProfileForm({ ...base, job: 'Digitador / Recepción', specialty: '' }), {});
+  assert.deepEqual(validateProfileForm({ ...base, job: 'Enfermera / Enfermero', specialty: '' }), {});
+  // Médico sin especialidad: error
+  assert.equal(
+    validateProfileForm({ ...base, job: 'Doctor / Médico', specialty: '' }).specialty,
+    'Selecciona tu especialidad médica.',
+  );
+  // Cualquier cargo con especialidad inválida: error
+  assert.equal(
+    validateProfileForm({ ...base, job: 'Digitador / Recepción', specialty: 'no-existe' }).specialty,
+    'Selecciona una especialidad válida.',
+  );
 });
 
 test('profile form accepts listed cargos and trims free-text cargo', () => {
