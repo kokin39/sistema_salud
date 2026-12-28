@@ -132,6 +132,17 @@ export function mapAppointment(row) {
   };
 }
 
+export function mapSchedule(row) {
+  return {
+    id: row.id,
+    doctorId: row.doctor_id,
+    date: row.schedule_date,
+    shift: row.shift,
+    startTime: String(row.start_time ?? '').slice(0, 5),
+    endTime: String(row.end_time ?? '').slice(0, 5),
+  };
+}
+
 // Trae todas las filas paginando de a 1000 (PostgREST corta respuestas grandes).
 async function fetchAllPages(buildQuery) {
   const pageSize = 1000;
@@ -552,6 +563,41 @@ export function createSupabaseRepository(client) {
         .from('appointments')
         .update({ status: 'cancelled' })
         .eq('id', appointmentId);
+      if (error) throw error;
+    },
+
+    async getSchedules() {
+      const today = new Date().toISOString().slice(0, 10);
+      const rows = await fetchAllPages(() => client
+        .from('doctor_schedules')
+        .select('id, doctor_id, schedule_date, shift, start_time, end_time')
+        .gte('schedule_date', today)
+        .order('schedule_date'));
+      return rows.map(mapSchedule);
+    },
+
+    async upsertSchedule(fields) {
+      const { data, error } = await client
+        .from('doctor_schedules')
+        .upsert({
+          doctor_id: fields.doctorId,
+          schedule_date: fields.date,
+          shift: fields.shift,
+          start_time: fields.startTime,
+          end_time: fields.endTime,
+        }, { onConflict: 'doctor_id,schedule_date' })
+        .select('id, doctor_id, schedule_date, shift, start_time, end_time')
+        .single();
+      if (error) throw error;
+      return mapSchedule(data);
+    },
+
+    async deleteSchedule(doctorId, date) {
+      const { error } = await client
+        .from('doctor_schedules')
+        .delete()
+        .eq('doctor_id', doctorId)
+        .eq('schedule_date', date);
       if (error) throw error;
     },
 

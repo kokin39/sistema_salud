@@ -778,6 +778,17 @@ export function validateDoctorQuota(doctor) {
   };
 }
 
+// Cronograma: turno de atención y horario habitual de cada franja.
+export const SHIFT_DEFAULT_TIMES = {
+  manana: { start: '08:00', end: '14:00', label: 'Mañana' },
+  tarde: { start: '14:00', end: '20:00', label: 'Tarde' },
+  noche: { start: '19:00', end: '23:00', label: 'Noche' },
+};
+
+export function shiftLabel(shift) {
+  return SHIFT_DEFAULT_TIMES[shift]?.label ?? shift ?? '';
+}
+
 // Turnos por día: capacidad total del doctor (regulares + esporádicos).
 // Hoy cuentan además las atenciones ya registradas; en días futuros, solo turnos.
 export function appointmentAvailability(doctor, appointments, date, today) {

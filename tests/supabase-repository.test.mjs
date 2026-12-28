@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {
   createSupabaseRepository,
   mapAppointment,
+  mapSchedule,
   mapDiagnosticOrder,
   mapEncounter,
   mapPatient,
@@ -126,6 +127,24 @@ test('appointment rows map date and attention time', () => {
     status: 'scheduled',
     motive: '',
     createdBy: 'recepcion-1',
+  });
+});
+
+test('schedule rows map shift and attention hours', () => {
+  assert.deepEqual(mapSchedule({
+    id: 'schedule-1',
+    doctor_id: 'doctor-1',
+    schedule_date: '2026-12-28',
+    shift: 'tarde',
+    start_time: '14:00:00',
+    end_time: '20:00:00',
+  }), {
+    id: 'schedule-1',
+    doctorId: 'doctor-1',
+    date: '2026-12-28',
+    shift: 'tarde',
+    startTime: '14:00',
+    endTime: '20:00',
   });
 });
 

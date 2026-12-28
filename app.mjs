@@ -37,6 +37,8 @@ import {
   validateDoctorQuota,
   doctorQuotaLabel,
   appointmentAvailability,
+  SHIFT_DEFAULT_TIMES,
+  shiftLabel,
   MEDICAL_SPECIALTIES,
   SUPPORT_AREAS,
 } from './domain.mjs';
@@ -77,6 +79,8 @@ const state = {
   consultSearch: '',
   doctors: [],
   appointments: [],
+  schedules: [],
+  scheduleDate: new Date().toISOString().slice(0, 10),
   appointmentSpecialty: 'pediatria',
   appointmentDate: new Date().toISOString().slice(0, 10),
   appointmentPatientId: null,
@@ -103,6 +107,7 @@ if (supabase) {
       state.consultSearch = '';
       state.doctors = [];
       state.appointments = [];
+      state.schedules = [];
       state.appointmentPatientId = null;
       state.appointmentDoctorId = null;
       state.appointmentSearch = '';
@@ -2284,6 +2289,8 @@ function renderClinicalHistory(history) {
 
 function renderAdminPanel() {
   const today = new Date().toISOString().slice(0, 10);
+  const scheduleDoctors = appointmentDoctorsList();
+  const scheduleDate = state.scheduleDate || today;
   return `
     <section class="panel admin-panel" aria-labelledby="admin-title">
       <div class="work-heading">
@@ -2327,6 +2334,49 @@ function renderAdminPanel() {
            </table>`
         : `<div class="empty-state"><p>No hay personal registrado en el sistema.</p></div>`}
       <p class="diagnostic-safety-note" role="note">Solo el rol <strong>administrador</strong> puede asignar áreas. Los cambios se guardan en Supabase y se reflejan al iniciar sesión cada día.</p>
+    </section>
+    <section class="panel admin-panel" aria-labelledby="schedule-title" style="margin-top: var(--gap);">
+      <div class="work-heading">
+        <div>
+          <p class="eyebrow-text">Cronograma médico</p>
+          <h2 id="schedule-title">Turno y horario de atención por doctor</h2>
+        </div>
+        <div class="field">
+          <label for="schedule-date">Día</label>
+          <input class="text-input" id="schedule-date" name="scheduleDate" type="date" value="${escapeHtml(scheduleDate)}">
+        </div>
+      </div>
+      <p class="history-guidance">Define si cada doctor atiende de mañana, tarde o noche y desde/hasta qué hora. En <strong>Pedir turno</strong> estos horarios se muestran junto a cada doctor; sin horario ese día, el doctor no aparece como disponible.</p>
+      ${scheduleDoctors.length ? scheduleDoctors.map((doctor) => {
+        const schedule = scheduleForDoctor(doctor.userId, scheduleDate);
+        const defaults = schedule
+          ? { start: schedule.startTime, end: schedule.endTime }
+          : SHIFT_DEFAULT_TIMES.manana;
+        return `<form class="schedule-form" id="schedule-form-${escapeHtml(doctor.userId)}" data-doctor-id="${escapeHtml(doctor.userId)}" novalidate>
+          <div class="work-heading">
+            <div><strong>Dr(a). ${escapeHtml(doctor.fullName)}</strong><p class="work-subtitle">${escapeHtml(doctorSpecialtyId(doctor) ? dailyAreaLabel(doctorSpecialtyId(doctor)) : 'Sin especialidad')}</p></div>
+            ${schedule ? `<span class="status-pill status-positive">${escapeHtml(shiftLabel(schedule.shift))} · ${escapeHtml(schedule.startTime)}–${escapeHtml(schedule.endTime)}</span>` : '<span class="status-pill status-neutral">Sin horario</span>'}
+          </div>
+          <div class="field-grid">
+            <div class="field">
+              <label>Turno</label>
+              <select class="text-input" name="shift">
+                <option value=""${!schedule ? ' selected' : ''}>Sin horario (no atiende)</option>
+                ${Object.entries(SHIFT_DEFAULT_TIMES).map(([value, times]) => `<option value="${value}"${schedule?.shift === value ? ' selected' : ''}>${escapeHtml(times.label)} (${times.start}–${times.end})</option>`).join('')}
+              </select>
+            </div>
+            <div class="field">
+              <label>Desde</label>
+              <input class="text-input" name="startTime" type="time" value="${escapeHtml(schedule?.startTime ?? defaults.start)}" required>
+            </div>
+            <div class="field">
+              <label>Hasta</label>
+              <input class="text-input" name="endTime" type="time" value="${escapeHtml(schedule?.endTime ?? defaults.end)}" required>
+            </div>
+          </div>
+          <div class="form-actions"><button class="button button-secondary" type="submit">Guardar horario</button></div>
+        </form>`;
+      }).join('') : '<div class="empty-state"><p>No hay doctores registrados para cargar el cronograma.</p></div>'}
     </section>`;
 }
 
@@ -2373,6 +2423,34 @@ const DEMO_APPOINTMENT_DOCTORS = [
   { userId: 'DEM-GEN-1', fullName: 'Dr. Demo Medicina General', specialty: 'medicina_general', totalPatients: 20, patientRegular: 20, patientSporadic: 0 },
 ];
 
+function demoScheduleFor(doctorId, date) {
+  const presets = {
+    'DEM-PED-1': { shift: 'manana', startTime: '08:00', endTime: '14:00' },
+    'DEM-TRA-1': { shift: 'tarde', startTime: '14:00', endTime: '20:00' },
+    'DEM-GEN-1': { shift: 'manana', startTime: '07:00', endTime: '13:00' },
+  };
+  const preset = presets[doctorId];
+  return preset ? { id: `demo-schedule-${doctorId}-${date}`, doctorId, date, ...preset } : null;
+}
+
+function scheduleForDoctor(doctorId, date) {
+  const found = (state.schedules ?? []).find((item) => item.doctorId === doctorId && item.date === date);
+  if (found) return found.shift ? found : null;
+  return state.mode === 'supabase' ? null : demoScheduleFor(doctorId, date);
+}
+
+function slotsBetween(startTime, endTime) {
+  const toMinutes = (value) => {
+    const [hours, minutes] = String(value).split(':').map(Number);
+    return (hours || 0) * 60 + (minutes || 0);
+  };
+  const slots = [];
+  for (let minutes = toMinutes(startTime); minutes < toMinutes(endTime); minutes += 30) {
+    slots.push(`${String(Math.floor(minutes / 60)).padStart(2, '0')}:${String(minutes % 60).padStart(2, '0')}`);
+  }
+  return slots;
+}
+
 function appointmentToday() {
   return new Date().toISOString().slice(0, 10);
 }
@@ -2410,14 +2488,20 @@ function renderTurnos() {
     (doctor) => doctorSpecialtyId(doctor) === state.appointmentSpecialty,
   );
   const availabilityOf = (doctor, date) => appointmentAvailability(doctor, state.appointments ?? [], date, today);
-  const totalAvailable = (date) => specialtyDoctors.reduce((sum, doctor) => sum + availabilityOf(doctor, date).available, 0);
+  const totalAvailable = (date) => specialtyDoctors.reduce(
+    (sum, doctor) => sum + (scheduleForDoctor(doctor.userId, date) ? availabilityOf(doctor, date).available : 0),
+    0,
+  );
 
   const selectedDoctor = specialtyDoctors.find((doctor) => doctor.userId === state.appointmentDoctorId) ?? null;
   const selectedDoctorAvailability = selectedDoctor ? availabilityOf(selectedDoctor, selectedDate) : null;
-  const timeSlots = Array.from({ length: 20 }, (_, index) => {
-    const hour = 8 + Math.floor(index / 2);
-    return `${String(hour).padStart(2, '0')}:${index % 2 ? '30' : '00'}`;
-  });
+  const selectedSchedule = selectedDoctor ? scheduleForDoctor(selectedDoctor.userId, selectedDate) : null;
+  const timeSlots = selectedSchedule
+    ? slotsBetween(selectedSchedule.startTime, selectedSchedule.endTime)
+    : Array.from({ length: 20 }, (_, index) => {
+      const hour = 8 + Math.floor(index / 2);
+      return `${String(hour).padStart(2, '0')}:${index % 2 ? '30' : '00'}`;
+    });
   if (!timeSlots.includes(state.appointmentTime)) state.appointmentTime = '08:00';
   const takenTimes = new Set(selectedDoctor
     ? (state.appointments ?? [])
@@ -2477,17 +2561,22 @@ function renderTurnos() {
         ${specialtyDoctors.length ? `
           <ul class="doctors-list">${specialtyDoctors.map((doctor) => {
             const availability = availabilityOf(doctor, selectedDate);
+            const schedule = scheduleForDoctor(doctor.userId, selectedDate);
+            const available = schedule ? availability.available : 0;
+            const isFull = !schedule || availability.isFull;
             const isSelected = selectedDoctor?.userId === doctor.userId;
-            return `<li class="doctor-row${availability.isFull ? ' is-full' : ''}${isSelected ? ' selected' : ''}">
+            return `<li class="doctor-row${isFull ? ' is-full' : ''}${isSelected ? ' selected' : ''}">
               <div class="doctor-copy">
                 <strong>Dr(a). ${escapeHtml(doctor.fullName)}</strong>
                 <span class="doctor-area">${escapeHtml(dailyAreaLabel(state.appointmentSpecialty))} · ${escapeHtml(formatAppointmentDay(selectedDate))}</span>
-                <span class="doctor-count">${availability.booked} / ${availability.capacity} pacientes · ${availability.available} cupos libres</span>
-                ${availability.isFull ? '<span class="doctor-full">Cupo completo</span>' : ''}
+                <span class="doctor-count">${schedule
+                  ? `${escapeHtml(shiftLabel(schedule.shift))} · atiende ${escapeHtml(schedule.startTime)}–${escapeHtml(schedule.endTime)} · ${availability.booked}/${availability.capacity} pacientes · ${available} cupos libres`
+                  : 'Sin horario registrado este día · no atiende'}</span>
+                ${!schedule ? '<span class="doctor-full">Sin horario</span>' : availability.isFull ? '<span class="doctor-full">Cupo completo</span>' : ''}
               </div>
               ${canBook
-                ? `<button class="button button-secondary doctor-select" type="button" data-action="select-appointment-doctor" data-doctor-id="${escapeHtml(doctor.userId)}"${availability.isFull ? ' disabled' : ''}>${isSelected ? 'Seleccionado' : 'Asignar aquí'}</button>`
-                : `<span class="status-pill ${availability.isFull ? 'status-negative' : 'status-positive'}">${availability.isFull ? 'Completo' : 'Disponible'}</span>`}
+                ? `<button class="button button-secondary doctor-select" type="button" data-action="select-appointment-doctor" data-doctor-id="${escapeHtml(doctor.userId)}"${isFull ? ' disabled' : ''}>${isSelected ? 'Seleccionado' : 'Asignar aquí'}</button>`
+                : `<span class="status-pill ${isFull ? 'status-negative' : 'status-positive'}">${isFull ? 'No disponible' : 'Disponible'}</span>`}
             </li>`;
           }).join('')}</ul>` : `
           <div class="empty-state queue-empty"><p>No hay doctores de esta especialidad registrados en el hospital.</p></div>`}
@@ -2625,12 +2714,13 @@ function friendlySupabaseError(error) {
 }
 
 async function refreshRemoteWorkspace() {
-  const [workspace, staffDirectory, staffWithAssignments, doctors, appointments] = await Promise.all([
+  const [workspace, staffDirectory, staffWithAssignments, doctors, appointments, schedules] = await Promise.all([
     repository.getWorkspace(),
     repository.getStaffDirectory().catch(() => ({})),
     repository.getStaffWithDailyAssignments().catch(() => []),
     repository.getDoctorsWithQuota().catch(() => []),
     repository.getAppointments().catch(() => []),
+    repository.getSchedules().catch(() => []),
   ]);
   state.patients = workspace.patients;
   state.encounters = workspace.encounters;
@@ -2638,6 +2728,7 @@ async function refreshRemoteWorkspace() {
   state.prescriptions = workspace.prescriptions ?? [];
   state.doctors = Array.isArray(doctors) ? doctors : [];
   state.appointments = Array.isArray(appointments) ? appointments : [];
+  state.schedules = Array.isArray(schedules) ? schedules : [];
   state.staffProfiles = { ...staffDirectory };
   state.staffDirectory = Array.isArray(staffWithAssignments) ? staffWithAssignments : [];
   if (state.session?.user?.id) {
@@ -3029,6 +3120,11 @@ root.addEventListener('click', async (event) => {
     );
     if (!patient || !doctor) {
       state.toast = 'Selecciona un paciente y un doctor con cupo para asignar el turno.';
+      renderShell();
+      return;
+    }
+    if (!scheduleForDoctor(doctor.userId, state.appointmentDate)) {
+      state.toast = 'El doctor no tiene horario registrado para este día.';
       renderShell();
       return;
     }
@@ -3838,6 +3934,45 @@ root.addEventListener('submit', async (event) => {
     return;
   }
 
+  if (form.id.startsWith('schedule-form-')) {
+    const doctorId = form.dataset.doctorId;
+    const fields = Object.fromEntries(new FormData(form));
+    const shift = String(fields.shift ?? '');
+    const date = state.scheduleDate || appointmentToday();
+    const startTime = String(fields.startTime ?? '').slice(0, 5);
+    const endTime = String(fields.endTime ?? '').slice(0, 5);
+    try {
+      if (!shift) {
+        if (state.mode === 'supabase') {
+          await repository.deleteSchedule(doctorId, date);
+          await refreshRemoteWorkspace();
+        } else {
+          state.schedules = [
+            ...(state.schedules ?? []).filter((item) => !(item.doctorId === doctorId && item.date === date)),
+            { id: `demo-schedule-off-${doctorId}-${date}`, doctorId, date, shift: '', startTime: '', endTime: '' },
+          ];
+        }
+        state.toast = 'Horario eliminado para ese día.';
+      } else if (!startTime || !endTime || endTime <= startTime) {
+        state.toast = 'Revisa el horario: la hora de fin debe ser mayor que la de inicio.';
+      } else if (state.mode === 'supabase') {
+        await repository.upsertSchedule({ doctorId, date, shift, startTime, endTime });
+        await refreshRemoteWorkspace();
+        state.toast = `Cronograma guardado: ${shiftLabel(shift)} ${startTime}–${endTime}.`;
+      } else {
+        state.schedules = [
+          ...(state.schedules ?? []).filter((item) => !(item.doctorId === doctorId && item.date === date)),
+          { id: `demo-schedule-${doctorId}-${date}`, doctorId, date, shift, startTime, endTime },
+        ];
+        state.toast = `Cronograma guardado: ${shiftLabel(shift)} ${startTime}–${endTime}.`;
+      }
+    } catch (error) {
+      showActionError(form, error);
+    }
+    renderShell();
+    return;
+  }
+
   if (form.id === 'triage-form') {
     const fields = Object.fromEntries(new FormData(form));
     const errors = validateTriage(fields);
@@ -4100,6 +4235,20 @@ root.addEventListener('input', (event) => {
 });
 
 root.addEventListener('change', async (event) => {
+  if (event.target.id === 'schedule-date') {
+    state.scheduleDate = event.target.value || appointmentToday();
+    renderShell();
+    document.querySelector('#schedule-date')?.focus();
+    return;
+  }
+  if (event.target.name === 'shift' && event.target.form?.id?.startsWith('schedule-form-')) {
+    const defaults = SHIFT_DEFAULT_TIMES[event.target.value];
+    if (defaults) {
+      event.target.form.querySelector('[name="startTime"]').value = defaults.start;
+      event.target.form.querySelector('[name="endTime"]').value = defaults.end;
+    }
+    return;
+  }
   if (event.target.id === 'appointment-specialty') {
     state.appointmentSpecialty = event.target.value;
     state.appointmentDoctorId = null;

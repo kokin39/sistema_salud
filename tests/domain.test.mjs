@@ -19,6 +19,8 @@ import {
   validateProfileForm,
   resolveJobTitle,
   appointmentAvailability,
+  SHIFT_DEFAULT_TIMES,
+  shiftLabel,
 } from '../domain.mjs';
 
 test('patient registration rejects an existing DNI, including whitespace differences', () => {
@@ -196,6 +198,13 @@ test('profile form accepts listed cargos and trims free-text cargo', () => {
   );
   assert.equal(resolveJobTitle({ job: 'Otro', jobOther: '  Investigación  ' }), 'Investigación');
   assert.equal(resolveJobTitle({ job: 'Enfermera / Enfermero', jobOther: 'ignorado' }), 'Enfermera / Enfermero');
+});
+
+test('shift defaults define morning afternoon night schedules', () => {
+  assert.deepEqual(SHIFT_DEFAULT_TIMES.manana, { start: '08:00', end: '14:00', label: 'Mañana' });
+  assert.deepEqual(SHIFT_DEFAULT_TIMES.tarde, { start: '14:00', end: '20:00', label: 'Tarde' });
+  assert.equal(shiftLabel('noche'), 'Noche');
+  assert.equal(shiftLabel('manana'), 'Mañana');
 });
 
 test('appointment availability counts encounters of today plus booked appointments', () => {
