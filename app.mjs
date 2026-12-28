@@ -265,7 +265,8 @@ function pageTitle() {
     medicinas: ['Medicinas', 'Consulta las medicinas prescritas por el personal médico.'],
     records: ['Atenciones cerradas', state.mode === 'supabase' ? 'Consulta los encuentros completados.' : 'Consulta los encuentros completados en esta sesión de demostración.'],
     profile: ['Tu perfil', 'Actualiza tus nombres, apellidos y cargo. Se muestran en la barra lateral.'],
-  }[state.page];
+    admin: ['Administración', 'Asigna áreas del día y carga el cronograma médico.'],
+  }[state.page] ?? ['Sistema Salud', ''];
 }
 
 function viewsForRole() {
