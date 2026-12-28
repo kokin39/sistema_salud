@@ -1579,8 +1579,9 @@ create trigger audit_prescriptions
 -- admin todo; doctor las suyas y las de colegas de su misma especialidad
 -- (continuidad entre turnos / estudios); triaje solo la cola en triaje;
 -- recepción solo las que creó.
--- OJO: aplicar solo después de probar con una cuenta de cada rol, porque
--- restringe accesos que hoy la app muestra filtrados únicamente en pantalla.
+-- Probada el 2026-12-28 con usuarios simulados por rol (admin, doctor
+-- pediatria/traumatologia, triaje, recepción y relevo de misma especialidad):
+-- cada rol vio exactamente sus atenciones. Aplicada en el proyecto.
 
 drop policy if exists "active staff read encounter queue" on public.encounters;
 drop policy if exists "doctors read own patients today" on public.encounters;
