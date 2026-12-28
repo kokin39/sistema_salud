@@ -2495,7 +2495,9 @@ function renderTurnos() {
               <span class="consult-row-copy"><strong>${escapeHtml(patient.name)}</strong><small>${escapeHtml(patient.document)} · ${escapeHtml(patientAge(patient.birthDate))}</small></span>
               <span class="consult-row-actions"><button class="button button-secondary consult-row-action" type="button" data-action="select-appointment-patient" data-patient-id="${escapeHtml(patient.id)}">Elegir</button></span>
             </li>`).join('')}</ul>` : ''}
-        ${searchQuery && !selectedPatient && !patientMatches.length ? '<p class="empty-inline">Sin coincidencias para esa búsqueda.</p>' : ''}
+        ${searchQuery && !selectedPatient && !patientMatches.length ? `
+          <p class="empty-inline">Sin coincidencias para esa búsqueda.</p>
+          ${canBook ? '<div class="form-actions"><button class="button button-secondary" type="button" data-action="create-patient-for-turno">Crear ficha en Recepción</button></div>' : ''}` : ''}
         <div class="field">
           <label for="appointment-motive">Motivo (opcional)</label>
           <input class="text-input" id="appointment-motive" name="motive" type="text" value="${escapeHtml(state.appointmentMotive ?? '')}" placeholder="Motivo de la consulta" autocomplete="off">
@@ -2982,6 +2984,15 @@ root.addEventListener('click', async (event) => {
   if (action === 'cancel-new-patient') {
     state.showPatientForm = false;
     renderShell();
+  }
+  if (action === 'create-patient-for-turno') {
+    state.selectedPatientId = null;
+    navigate('reception');
+    state.showPatientForm = true;
+    state.toast = '';
+    renderShell();
+    document.querySelector('#patient-name')?.focus();
+    return;
   }
   if (action === 'select-appointment-date') {
     state.appointmentDate = button.dataset.date;
