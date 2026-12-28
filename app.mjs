@@ -2496,13 +2496,15 @@ function demoScheduleFor(doctorId, date) {
 }
 
 function scheduleForDoctor(doctorId, date) {
-  // Prioridad: horario de la fecha concreta > plantilla semanal > demo.
-  const found = (state.schedules ?? []).find((item) => item.doctorId === doctorId && item.date === date);
-  if (found) return found.shift ? found : null;
+  // Prioridad: plantilla semanal > horario de la fecha concreta > demo.
+  // La plantilla es lo que recepción edita hoy; una fila concreta vieja
+  // (generada antes de cambiar la plantilla) no debe pisarla.
   const weekly = (state.weeklySchedules ?? []).find(
     (item) => item.doctorId === doctorId && item.weekday === isoWeekday(date),
   );
   if (weekly) return { ...weekly, date };
+  const found = (state.schedules ?? []).find((item) => item.doctorId === doctorId && item.date === date);
+  if (found) return found.shift ? found : null;
   return state.mode === 'supabase' ? null : demoScheduleFor(doctorId, date);
 }
 
