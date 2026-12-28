@@ -3069,6 +3069,12 @@ function navigate(view, { preserveToast = false } = {}) {
   renderShell();
   // Datos frescos al cambiar de sección (sin bloquear la navegación).
   void refreshWorkspaceQuietly();
+  const canvas = document.querySelector('.canvas');
+  if (canvas) {
+    canvas.classList.remove('view-enter');
+    void canvas.offsetWidth;
+    canvas.classList.add('view-enter');
+  }
   // Ensure the page header reflects the new view
   const titleElement = document.querySelector('h1');
   if (titleElement) titleElement.focus({ preventScroll: true });

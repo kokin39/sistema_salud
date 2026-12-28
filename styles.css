@@ -1,16 +1,17 @@
 :root {
-  --ground: #f2f6f7;
+  /* Framed sheet: marco teñido del teal de marca, hoja blanca, color solo en datos/acciones */
+  --ground: #e9f0f1;
   --surface: #ffffff;
-  --raised: #f4f6f8;
-  --active: #e9edef;
-  --border: #e5e9eb;
-  --rule: #eef0f1;
-  --control: #b8c2c7;
-  --text: #131416;
-  --muted: #555d60;
-  --faint: #60696d;
-  --accent: #1b6c80;
-  --primary: #1d1f20;
+  --raised: #f5f8f8;
+  --active: #e3ebec;
+  --border: #dbe4e5;
+  --rule: #eef2f2;
+  --control: #b9c8cc;
+  --text: #0f1d20;
+  --muted: #52666c;
+  --faint: #61757c;
+  --accent: #14707f;
+  --primary: #12272c;
   --primary-ink: #ffffff;
   --positive: #1e7049;
   --negative: #a52127;
@@ -24,11 +25,11 @@
   --pill-neutral-bg: #ebedee;
   --pill-neutral-ink: #353736;
   --sidebar-width: 228px;
-  --pad: 28px;
-  --gap: 24px;
+  --pad: 24px;
+  --gap: 20px;
   --card-pad: 20px;
-  --radius-card: 8px;
-  --radius-control: 6px;
+  --radius-card: 16px;
+  --radius-control: 10px;
   --control-height: 36px;
   --font: "Plus Jakarta Sans", "DejaVu Sans", sans-serif;
   --font-mono: "IBM Plex Mono", monospace;
@@ -810,3 +811,66 @@ body:has(.study-image-screen[data-maximized="true"]) { overflow: hidden; }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { scroll-behavior: auto !important; transition-duration: .01ms !important; animation-duration: .01ms !important; }
 }
+
+/* ===== Premium polish (framed sheet): superficie plana, color en datos y
+   micro-interacciones de feedback. Sin gradientes ni sombras en reposo. ===== */
+
+/* Login plano en dos columnas: marca a la izquierda, formulario a la derecha */
+.auth-page { background: var(--ground); }
+.auth-shell { width: min(920px, 100%); grid-template-columns: minmax(250px, .85fr) minmax(340px, 1.1fr); align-items: stretch; }
+.auth-brand { flex-direction: column; align-items: flex-start; justify-content: center; gap: 14px; padding: 36px 12px; min-height: 0; }
+.auth-brand .brand-mark { width: 54px; height: 54px; stroke-width: 2; }
+.auth-brand strong { font-size: 27px; letter-spacing: -.02em; }
+.auth-brand small { font-size: 14px; }
+.auth-shell .auth-panel { background: var(--surface); border: 1px solid var(--border); border-radius: 20px; box-shadow: none; backdrop-filter: none; }
+@media (max-width: 860px) {
+  .auth-shell { grid-template-columns: 1fr; width: min(100%, 440px); }
+  .auth-brand { flex-direction: row; align-items: center; padding: 4px 8px; }
+  .auth-brand .brand-mark { width: 32px; height: 32px; }
+  .auth-brand strong { font-size: 18px; }
+}
+
+/* Navegación: píldora neutra activa, desplazamiento sutil al pasar el cursor */
+.nav-item { border-radius: 10px; transition: background-color .18s ease, color .18s ease, transform .18s ease; }
+.nav-item:hover { transform: translateX(2px); }
+.nav-item[aria-current="page"] { background: var(--surface); color: var(--text); font-weight: 600; }
+.nav-count { background: #d9e9ec; color: #0d5563; font-variant-numeric: tabular-nums; }
+
+/* Botones y controles: presión y foco con anillo de marca */
+.button { transition: background-color .16s ease, border-color .16s ease, transform .16s ease; }
+.button:hover { transform: translateY(-1px); }
+.button:active { transform: translateY(1px) scale(.99); }
+.button-primary:hover { background: #1d3a40; }
+.button:disabled { transform: none; }
+.text-input { transition: border-color .16s ease, box-shadow .16s ease; }
+.text-input:focus { border-color: var(--accent); box-shadow: 0 0 0 3px rgba(20, 112, 127, .16); outline: none; }
+
+/* Filas: hover suave y selección con filete de acento (el color va en el dato) */
+.patient-row, .queue-row, .record-row, .result-date-row { transition: background-color .16s ease; }
+.patient-row:hover, .queue-row:hover, .record-row:hover, .result-date-row:hover { background: var(--raised); }
+.queue-row.selected, .patient-row.selected { box-shadow: inset 3px 0 0 var(--accent); }
+
+/* Ruta de atención: el paso actual pulsa con calma */
+.path-dot { transition: background-color .2s ease, border-color .2s ease; }
+.is-current .path-dot { animation: path-pulse 2.4s ease-in-out infinite; }
+@keyframes path-pulse {
+  0%, 100% { transform: scale(1); }
+  50% { transform: scale(1.35); }
+}
+
+/* Transición entre vistas (solo feedback de navegación; no se repite al refrescar) */
+.canvas.view-enter { animation: view-enter .22s ease-out both; }
+@keyframes view-enter {
+  from { opacity: 0; transform: translateY(6px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+/* Toast de aviso con entrada suave */
+.toast-message { animation: toast-in .25s ease-out both; }
+@keyframes toast-in {
+  from { opacity: 0; transform: translateY(8px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+/* Scrollbar discreta para áreas con scroll interno */
+.queue-panel, .patient-list, .consult-results { scrollbar-width: thin; scrollbar-color: var(--control) transparent; }
