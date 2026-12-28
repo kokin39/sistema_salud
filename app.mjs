@@ -279,11 +279,16 @@ function viewsForRole() {
       admin: navItems.map((item) => item.id),
     }[state.profile?.app_role] ?? [];
   // "Pedir turno" también aplica a recepción, doctores y admin.
-  const withTurnos = ['doctor', 'reception', 'admin'].includes(state.profile?.app_role) && !views.includes('turnos')
+  let withExtras = ['doctor', 'reception', 'admin'].includes(state.profile?.app_role) && !views.includes('turnos')
     ? [...views, 'turnos']
     : views;
+  // Recepción maneja tres ventanas: Recepción, Pedir turno y Administración
+  // (solo la sección de cronograma; las áreas del día siguen siendo de admin).
+  if (state.profile?.app_role === 'reception' && !withExtras.includes('admin')) {
+    withExtras = [...withExtras, 'admin'];
+  }
   // El perfil es accesible para cualquier rol autenticado.
-  return withTurnos.includes('profile') ? withTurnos : [...withTurnos, 'profile'];
+  return withExtras.includes('profile') ? withExtras : [...withExtras, 'profile'];
 }
 
 function defaultViewForRole() {
@@ -306,7 +311,7 @@ function defaultViewForRole() {
 // Vista permitida basada en el área del día (tiene prioridad sobre el rol)
 export function viewsForDailyAreaUser(areaId) {
   if (!areaId) return null;
-  if (areaId === 'reception') return ['reception', 'turnos', 'profile'];
+  if (areaId === 'reception') return ['reception', 'turnos', 'admin', 'profile'];
   if (areaId === 'triage') return ['triage', 'profile'];
   if (areaId === 'consultation' || MEDICAL_SPECIALTIES.has(areaId)) return ['consultation', 'turnos', 'profile'];
   if (areaId === 'diagnostics') return ['diagnostics', 'profile'];
@@ -2293,10 +2298,11 @@ function renderClinicalHistory(history) {
 
 function renderAdminPanel() {
   const today = new Date().toISOString().slice(0, 10);
+  const canManageAreas = state.mode !== 'supabase' || state.profile?.app_role === 'admin';
   const scheduleDoctors = appointmentDoctorsList();
   const scheduleDate = state.scheduleDate || today;
   return `
-    <section class="panel admin-panel" aria-labelledby="admin-title">
+    <section class="panel admin-panel" aria-labelledby="admin-title"${canManageAreas ? '' : ' hidden'}>
       <div class="work-heading">
         <div>
           <p class="eyebrow-text">Administración del sistema</p>
@@ -2350,7 +2356,7 @@ function renderAdminPanel() {
           <input class="text-input" id="schedule-date" name="scheduleDate" type="date" value="${escapeHtml(scheduleDate)}">
         </div>
       </div>
-      <p class="history-guidance">Define si cada doctor atiende de mañana, tarde o noche y desde/hasta qué hora. En <strong>Pedir turno</strong> estos horarios se muestran junto a cada doctor; sin horario ese día, el doctor no aparece como disponible.</p>
+      <p class="history-guidance">Define si cada doctor atiende de mañana, tarde o noche y desde/hasta qué hora. En <strong>Pedir turno</strong> estos horarios se muestran junto a cada doctor; sin horario ese día, el doctor no aparece como disponible. Recepción y Administración pueden cargar el cronograma.</p>
       ${scheduleDoctors.length ? scheduleDoctors.map((doctor) => {
         const schedule = scheduleForDoctor(doctor.userId, scheduleDate);
         const defaults = schedule
