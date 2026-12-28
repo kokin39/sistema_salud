@@ -143,6 +143,17 @@ export function mapSchedule(row) {
   };
 }
 
+export function mapWeeklySchedule(row) {
+  return {
+    id: row.id,
+    doctorId: row.doctor_id,
+    weekday: Number(row.weekday),
+    shift: row.shift,
+    startTime: String(row.start_time ?? '').slice(0, 5),
+    endTime: String(row.end_time ?? '').slice(0, 5),
+  };
+}
+
 // Trae todas las filas paginando de a 1000 (PostgREST corta respuestas grandes).
 async function fetchAllPages(buildQuery) {
   const pageSize = 1000;
@@ -598,6 +609,38 @@ export function createSupabaseRepository(client) {
         .delete()
         .eq('doctor_id', doctorId)
         .eq('schedule_date', date);
+      if (error) throw error;
+    },
+
+    async getWeeklySchedules() {
+      const rows = await fetchAllPages(() => client
+        .from('doctor_weekly_schedules')
+        .select('id, doctor_id, weekday, shift, start_time, end_time')
+        .order('weekday'));
+      return rows.map(mapWeeklySchedule);
+    },
+
+    async upsertWeeklySchedule(fields) {
+      const { data, error } = await client
+        .from('doctor_weekly_schedules')
+        .upsert({
+          doctor_id: fields.doctorId,
+          weekday: fields.weekday,
+          shift: fields.shift,
+          start_time: fields.startTime,
+          end_time: fields.endTime,
+        }, { onConflict: 'doctor_id,weekday' })
+        .select('id, doctor_id, weekday, shift, start_time, end_time')
+        .single();
+      if (error) throw error;
+      return mapWeeklySchedule(data);
+    },
+
+    async deleteWeeklySchedule(scheduleId) {
+      const { error } = await client
+        .from('doctor_weekly_schedules')
+        .delete()
+        .eq('id', scheduleId);
       if (error) throw error;
     },
 

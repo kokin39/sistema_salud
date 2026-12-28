@@ -21,6 +21,7 @@ import {
   appointmentAvailability,
   SHIFT_DEFAULT_TIMES,
   shiftLabel,
+  isoWeekday,
 } from '../domain.mjs';
 
 test('patient registration rejects an existing DNI, including whitespace differences', () => {
@@ -205,6 +206,12 @@ test('shift defaults define morning afternoon night schedules', () => {
   assert.deepEqual(SHIFT_DEFAULT_TIMES.tarde, { start: '14:00', end: '20:00', label: 'Tarde' });
   assert.equal(shiftLabel('noche'), 'Noche');
   assert.equal(shiftLabel('manana'), 'Mañana');
+});
+
+test('iso weekday maps Monday to 1 and Sunday to 7', () => {
+  assert.equal(isoWeekday('2024-01-01'), 1); // lunes
+  assert.equal(isoWeekday('2023-01-01'), 7); // domingo
+  assert.equal(isoWeekday('2026-12-28'), 1); // lunes
 });
 
 test('appointment availability counts encounters of today plus booked appointments', () => {

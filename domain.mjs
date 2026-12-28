@@ -785,6 +785,16 @@ export const SHIFT_DEFAULT_TIMES = {
   noche: { start: '19:00', end: '23:00', label: 'Noche' },
 };
 
+export const WEEKDAY_LABELS = {
+  1: 'Lunes', 2: 'Martes', 3: 'Miércoles', 4: 'Jueves', 5: 'Viernes', 6: 'Sábado', 7: 'Domingo',
+};
+
+// Día de la semana ISO (1 = lunes … 7 = domingo) para una fecha YYYY-MM-DD.
+export function isoWeekday(dateIso) {
+  const day = new Date(`${dateIso}T12:00:00Z`).getUTCDay();
+  return day === 0 ? 7 : day;
+}
+
 export function shiftLabel(shift) {
   return SHIFT_DEFAULT_TIMES[shift]?.label ?? shift ?? '';
 }

@@ -39,6 +39,8 @@ import {
   appointmentAvailability,
   SHIFT_DEFAULT_TIMES,
   shiftLabel,
+  WEEKDAY_LABELS,
+  isoWeekday,
   MEDICAL_SPECIALTIES,
   SUPPORT_AREAS,
 } from './domain.mjs';
@@ -80,6 +82,7 @@ const state = {
   doctors: [],
   appointments: [],
   schedules: [],
+  weeklySchedules: [],
   scheduleDate: new Date().toISOString().slice(0, 10),
   appointmentSpecialty: 'pediatria',
   appointmentDate: new Date().toISOString().slice(0, 10),
@@ -108,6 +111,7 @@ if (supabase) {
       state.doctors = [];
       state.appointments = [];
       state.schedules = [];
+      state.weeklySchedules = [];
       state.appointmentPatientId = null;
       state.appointmentDoctorId = null;
       state.appointmentSearch = '';
@@ -2377,6 +2381,50 @@ function renderAdminPanel() {
           <div class="form-actions"><button class="button button-secondary" type="submit">Guardar horario</button></div>
         </form>`;
       }).join('') : '<div class="empty-state"><p>No hay doctores registrados para cargar el cronograma.</p></div>'}
+      <h3 style="margin-top: var(--gap);">Plantilla semanal repetible</h3>
+      <p class="history-guidance">Horario habitual por día de la semana. El horario de una fecha concreta (arriba) tiene prioridad; si un día no tiene horario cargado, se usa esta plantilla.</p>
+      <form class="schedule-form" id="weekly-schedule-form" novalidate>
+        <div class="field-grid">
+          <div class="field">
+            <label>Doctor</label>
+            <select class="text-input" name="doctorId" required>
+              ${scheduleDoctors.map((doctor) => `<option value="${escapeHtml(doctor.userId)}">Dr(a). ${escapeHtml(doctor.fullName)}${doctorSpecialtyId(doctor) ? ` · ${escapeHtml(dailyAreaLabel(doctorSpecialtyId(doctor)))}` : ''}</option>`).join('')}
+            </select>
+          </div>
+          <div class="field">
+            <label>Día de la semana</label>
+            <select class="text-input" name="weekday">
+              ${Object.entries(WEEKDAY_LABELS).map(([value, label]) => `<option value="${value}">${escapeHtml(label)}</option>`).join('')}
+            </select>
+          </div>
+          <div class="field">
+            <label>Turno</label>
+            <select class="text-input" name="shift">
+              ${Object.entries(SHIFT_DEFAULT_TIMES).map(([value, times]) => `<option value="${value}">${escapeHtml(times.label)} (${times.start}–${times.end})</option>`).join('')}
+            </select>
+          </div>
+          <div class="field">
+            <label>Desde</label>
+            <input class="text-input" name="startTime" type="time" value="${SHIFT_DEFAULT_TIMES.manana.start}" required>
+          </div>
+          <div class="field">
+            <label>Hasta</label>
+            <input class="text-input" name="endTime" type="time" value="${SHIFT_DEFAULT_TIMES.manana.end}" required>
+          </div>
+        </div>
+        <div class="form-actions"><button class="button button-secondary" type="submit">Guardar en plantilla</button></div>
+      </form>
+      ${(state.weeklySchedules ?? []).length ? `
+        <ul class="consult-results">${[...state.weeklySchedules].sort((a, b) => a.weekday - b.weekday).map((entry) => {
+          const doctor = scheduleDoctors.find((item) => item.userId === entry.doctorId);
+          return `<li class="consult-row">
+            <span class="consult-row-copy"><strong>Dr(a). ${escapeHtml(doctor?.fullName ?? staffName(entry.doctorId))}</strong><small>${escapeHtml(WEEKDAY_LABELS[entry.weekday] ?? entry.weekday)} · ${escapeHtml(shiftLabel(entry.shift))} · ${escapeHtml(entry.startTime)}–${escapeHtml(entry.endTime)}</small></span>
+            <span class="consult-row-actions"><button class="button button-secondary consult-row-action" type="button" data-action="delete-weekly-schedule" data-schedule-id="${escapeHtml(entry.id)}">Quitar</button></span>
+          </li>`;
+        }).join('')}</ul>` : '<p class="empty-inline">Sin plantilla semanal cargada.</p>'}
+      <div class="form-actions">
+        <button class="button button-primary" type="button" data-action="apply-weekly-templates"${(state.weeklySchedules ?? []).length ? '' : ' disabled'}>Generar cronograma de los próximos 7 días</button>
+      </div>
     </section>`;
 }
 
@@ -2434,8 +2482,13 @@ function demoScheduleFor(doctorId, date) {
 }
 
 function scheduleForDoctor(doctorId, date) {
+  // Prioridad: horario de la fecha concreta > plantilla semanal > demo.
   const found = (state.schedules ?? []).find((item) => item.doctorId === doctorId && item.date === date);
   if (found) return found.shift ? found : null;
+  const weekly = (state.weeklySchedules ?? []).find(
+    (item) => item.doctorId === doctorId && item.weekday === isoWeekday(date),
+  );
+  if (weekly) return { ...weekly, date };
   return state.mode === 'supabase' ? null : demoScheduleFor(doctorId, date);
 }
 
@@ -2714,13 +2767,14 @@ function friendlySupabaseError(error) {
 }
 
 async function refreshRemoteWorkspace() {
-  const [workspace, staffDirectory, staffWithAssignments, doctors, appointments, schedules] = await Promise.all([
+  const [workspace, staffDirectory, staffWithAssignments, doctors, appointments, schedules, weeklySchedules] = await Promise.all([
     repository.getWorkspace(),
     repository.getStaffDirectory().catch(() => ({})),
     repository.getStaffWithDailyAssignments().catch(() => []),
     repository.getDoctorsWithQuota().catch(() => []),
     repository.getAppointments().catch(() => []),
     repository.getSchedules().catch(() => []),
+    repository.getWeeklySchedules().catch(() => []),
   ]);
   state.patients = workspace.patients;
   state.encounters = workspace.encounters;
@@ -2729,6 +2783,7 @@ async function refreshRemoteWorkspace() {
   state.doctors = Array.isArray(doctors) ? doctors : [];
   state.appointments = Array.isArray(appointments) ? appointments : [];
   state.schedules = Array.isArray(schedules) ? schedules : [];
+  state.weeklySchedules = Array.isArray(weeklySchedules) ? weeklySchedules : [];
   state.staffProfiles = { ...staffDirectory };
   state.staffDirectory = Array.isArray(staffWithAssignments) ? staffWithAssignments : [];
   if (state.session?.user?.id) {
@@ -3094,6 +3149,58 @@ root.addEventListener('click', async (event) => {
   if (action === 'cancel-new-patient') {
     state.showPatientForm = false;
     renderShell();
+  }
+  if (action === 'delete-weekly-schedule') {
+    try {
+      if (state.mode === 'supabase') {
+        await repository.deleteWeeklySchedule(button.dataset.scheduleId);
+        await refreshRemoteWorkspace();
+      } else {
+        state.weeklySchedules = (state.weeklySchedules ?? []).filter((item) => item.id !== button.dataset.scheduleId);
+      }
+      state.toast = 'Horario de la plantilla eliminado.';
+    } catch (error) {
+      showActionError(null, error);
+    }
+    renderShell();
+    return;
+  }
+  if (action === 'apply-weekly-templates') {
+    const templates = state.weeklySchedules ?? [];
+    if (!templates.length) {
+      state.toast = 'Carga primero la plantilla semanal.';
+      renderShell();
+      return;
+    }
+    try {
+      let created = 0;
+      const today = appointmentToday();
+      for (let offset = 0; offset < 7; offset++) {
+        const date = addDaysIso(today, offset);
+        const weekday = isoWeekday(date);
+        for (const template of templates.filter((item) => item.weekday === weekday)) {
+          if ((state.schedules ?? []).some((item) => item.doctorId === template.doctorId && item.date === date)) continue;
+          if (state.mode === 'supabase') {
+            await repository.upsertSchedule({
+              doctorId: template.doctorId, date, shift: template.shift,
+              startTime: template.startTime, endTime: template.endTime,
+            });
+          } else {
+            state.schedules = [...(state.schedules ?? []), {
+              id: `demo-schedule-${template.doctorId}-${date}`, doctorId: template.doctorId,
+              date, shift: template.shift, startTime: template.startTime, endTime: template.endTime,
+            }];
+          }
+          created++;
+        }
+      }
+      if (state.mode === 'supabase') await refreshRemoteWorkspace();
+      state.toast = `Cronograma generado: ${created} día(s) asignados en los próximos 7 días.`;
+    } catch (error) {
+      showActionError(null, error);
+    }
+    renderShell();
+    return;
   }
   if (action === 'select-appointment-date') {
     state.appointmentDate = button.dataset.date;
@@ -3934,6 +4041,36 @@ root.addEventListener('submit', async (event) => {
     return;
   }
 
+  if (form.id === 'weekly-schedule-form') {
+    const fields = Object.fromEntries(new FormData(form));
+    const doctorId = String(fields.doctorId ?? '');
+    const weekday = Number(fields.weekday);
+    const shift = String(fields.shift ?? '');
+    const startTime = String(fields.startTime ?? '').slice(0, 5);
+    const endTime = String(fields.endTime ?? '').slice(0, 5);
+    if (!doctorId || !shift || !startTime || !endTime || endTime <= startTime) {
+      state.toast = 'Revisa la plantilla: la hora de fin debe ser mayor que la de inicio.';
+      renderShell();
+      return;
+    }
+    try {
+      if (state.mode === 'supabase') {
+        await repository.upsertWeeklySchedule({ doctorId, weekday, shift, startTime, endTime });
+        await refreshRemoteWorkspace();
+      } else {
+        state.weeklySchedules = [
+          ...(state.weeklySchedules ?? []).filter((item) => !(item.doctorId === doctorId && item.weekday === weekday)),
+          { id: `demo-weekly-${doctorId}-${weekday}`, doctorId, weekday, shift, startTime, endTime },
+        ];
+      }
+      state.toast = `Plantilla guardada: ${WEEKDAY_LABELS[weekday]} ${shiftLabel(shift)} ${startTime}–${endTime}.`;
+    } catch (error) {
+      showActionError(form, error);
+    }
+    renderShell();
+    return;
+  }
+
   if (form.id.startsWith('schedule-form-')) {
     const doctorId = form.dataset.doctorId;
     const fields = Object.fromEntries(new FormData(form));
@@ -4241,7 +4378,7 @@ root.addEventListener('change', async (event) => {
     document.querySelector('#schedule-date')?.focus();
     return;
   }
-  if (event.target.name === 'shift' && event.target.form?.id?.startsWith('schedule-form-')) {
+  if (event.target.name === 'shift' && event.target.form?.id?.includes('schedule-form')) {
     const defaults = SHIFT_DEFAULT_TIMES[event.target.value];
     if (defaults) {
       event.target.form.querySelector('[name="startTime"]').value = defaults.start;

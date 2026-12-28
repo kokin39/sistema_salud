@@ -4,6 +4,7 @@ import {
   createSupabaseRepository,
   mapAppointment,
   mapSchedule,
+  mapWeeklySchedule,
   mapDiagnosticOrder,
   mapEncounter,
   mapPatient,
@@ -145,6 +146,24 @@ test('schedule rows map shift and attention hours', () => {
     shift: 'tarde',
     startTime: '14:00',
     endTime: '20:00',
+  });
+});
+
+test('weekly schedule rows map weekday shift and hours', () => {
+  assert.deepEqual(mapWeeklySchedule({
+    id: 'weekly-1',
+    doctor_id: 'doctor-1',
+    weekday: 1,
+    shift: 'manana',
+    start_time: '08:00:00',
+    end_time: '14:00:00',
+  }), {
+    id: 'weekly-1',
+    doctorId: 'doctor-1',
+    weekday: 1,
+    shift: 'manana',
+    startTime: '08:00',
+    endTime: '14:00',
   });
 });
 
