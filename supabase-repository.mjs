@@ -424,9 +424,16 @@ export function createSupabaseRepository(client) {
 
     async submitDiagnosticResult(orderId, fields) {
       const image = String(fields.resultImage ?? '').trim();
-      const storedImage = image.startsWith('data:')
+      let storedImage = image.startsWith('data:')
         ? await uploadDataImage(client, 'diagnostic-results', `${orderId}.jpg`, image)
         : (image || null);
+      if (fields.resultFile) {
+        const { error: uploadError } = await client.storage
+          .from('diagnostic-results')
+          .upload(`${orderId}.dcm`, fields.resultFile, { contentType: 'application/dicom', upsert: true });
+        if (uploadError) throw uploadError;
+        storedImage = `${orderId}.dcm`;
+      }
       const { error } = await client.rpc('submit_diagnostic_result', {
         p_order_id: orderId,
         p_result_summary: String(fields.resultSummary ?? '').trim(),

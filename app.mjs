@@ -51,6 +51,7 @@ import {
   supabaseConfigurationError,
 } from './supabase-client.mjs';
 import { createSupabaseRepository } from './supabase-repository.mjs';
+import { parseDicomHeader, buildHL7ResultMessage } from './integration.mjs';
 
 const root = document.querySelector('#app');
 const repository = supabase ? createSupabaseRepository(supabase) : null;
@@ -91,6 +92,8 @@ const state = {
   appointmentSearch: '',
   appointmentMotive: '',
   appointmentTime: '08:00',
+  pendingDicomFile: null,
+  pendingDicomMeta: null,
   showAreaSelection: false,
   signupMode: false,
   signupError: '',
@@ -1913,8 +1916,25 @@ function renderPrescriptionFormScreen() {
     </section>`;
 }
 
+function isDicomPath(value) {
+  return String(value ?? '').includes('.dcm');
+}
+
+function dicomMetaText(meta) {
+  if (!meta) return '';
+  return `DICOM · Modalidad ${meta.modality || '—'} · Paciente ${meta.patientName || '—'} (${meta.patientId || '—'})${meta.rows ? ` · ${meta.rows}×${meta.columns}` : ''} · SOP ${meta.sopInstanceUid || '—'}`;
+}
+
 function renderResultImage(order) {
   if (!order.resultImage) return '';
+  if (isDicomPath(order.resultImage)) {
+    return `
+    <div class="diagnostic-result-image">
+      <p><strong>Archivo DICOM</strong> · ${escapeHtml(order.studyName)}</p>
+      <p class="field-hint">El archivo se conserva original en el bucket privado; ábrelo con tu visor/PACS.</p>
+      <a class="button button-secondary" href="${escapeHtml(order.resultImage)}" download="${escapeHtml(order.id)}.dcm">Descargar .dcm</a>
+    </div>`;
+  }
   const key = `ocr:${order.id}`;
   return `
     <button class="diagnostic-result-image-link" type="button" data-action="open-study-image" data-order-id="${escapeHtml(order.id)}" aria-label="Ver resultado de ${escapeHtml(order.studyName)} en pantalla completa">
@@ -1935,6 +1955,7 @@ function renderStudyResultCard(order) {
   const encounter = encounterById(order.encounterId);
   const ocrKey = `ocr:${order.id}`;
   const hasImage = Boolean(order.resultImage);
+  const isDicom = isDicomPath(order.resultImage);
   const hasReport = Boolean(order.resultSummary || order.resultDetails);
   const orderedByName = staffName(order.orderedBy);
   const resultedByName = staffName(order.resultEnteredBy);
@@ -1967,8 +1988,10 @@ function renderStudyResultCard(order) {
       <div class="study-result-body${hasImage && hasReport ? ' is-split' : ''}">
         ${hasImage ? `
         <button class="result-preview" type="button" data-action="open-study-image" data-order-id="${escapeHtml(order.id)}" aria-label="Ver resultado de ${escapeHtml(order.studyName)} en pantalla completa">
-          <img class="result-preview-image" src="${escapeHtml(order.resultImage)}" alt="Resultado escaneado de ${escapeHtml(order.studyName)}">
-          <span class="result-preview-caption">Resultado escaneado</span>
+          ${isDicom
+            ? '<span class="result-preview-caption">Archivo DICOM · tocar para descargar/ver datos</span>'
+            : `<img class="result-preview-image" src="${escapeHtml(order.resultImage)}" alt="Resultado escaneado de ${escapeHtml(order.studyName)}">
+          <span class="result-preview-caption">Resultado escaneado</span>`}
         </button>` : ''}
         ${hasReport ? `
         <div class="study-result-report">
@@ -1978,9 +2001,9 @@ function renderStudyResultCard(order) {
         </div>` : ''}
       </div>` : ''}
       ${aiEnabled() ? aiResultBlock(ocrKey, 'Texto extraído del resultado') : ''}
-      ${(ocrAction || reviewAction) ? `
       <div class="study-result-actions">${ocrAction}${reviewAction}
-      </div>` : ''}
+        <button class="button button-secondary" type="button" data-action="export-hl7-result" data-order-id="${escapeHtml(order.id)}">Exportar HL7</button>
+      </div>
     </article>`;
 }
 
@@ -2011,7 +2034,9 @@ function renderStudyImageScreen() {
         </div>
       </div>
       <div class="study-image-viewport" data-maximized="${isMaximized}">
-        <img class="study-image-full" src="${escapeHtml(order.resultImage)}" alt="Resultado de ${escapeHtml(order.studyName)}" style="transform: translate(${state.studyImagePanX}px, ${state.studyImagePanY}px) scale(${zoom}); transform-origin: center center;">
+        ${isDicomPath(order.resultImage)
+          ? `<div style="text-align:center;color:#fff;max-width:420px;"><p><strong>Archivo DICOM</strong></p><p>${escapeHtml(order.studyName)}</p><p class="field-hint" style="color:#ccc;">Los DICOM no se muestran como foto: descárgalos y ábrelos con tu visor/PACS.</p><a class="button button-primary" href="${escapeHtml(order.resultImage)}" download="${escapeHtml(order.id)}.dcm">Descargar .dcm</a></div>`
+          : `<img class="study-image-full" src="${escapeHtml(order.resultImage)}" alt="Resultado de ${escapeHtml(order.studyName)}" style="transform: translate(${state.studyImagePanX}px, ${state.studyImagePanY}px) scale(${zoom}); transform-origin: center center;">`}
       </div>
       ${order.resultSummary ? `<p class="diagnostic-result-summary">${escapeHtml(order.resultSummary)}</p>` : ''}
       ${order.resultDetails ? `<p class="diagnostic-result-details">${escapeHtml(order.resultDetails)}</p>` : ''}
@@ -2235,11 +2260,12 @@ function renderDiagnosticDetail(order) {
       ${canProcessDiagnosticStudies() && order.status === 'in_progress' ? `
         <form class="stack-form diagnostic-result-form" id="diagnostic-result-form" data-order-id="${escapeHtml(order.id)}" novalidate>
           <div class="field">
-            <label for="diagnostic-result-image">Resultado escaneado (imagen)</label>
-            <input class="file-input" type="file" id="diagnostic-result-image" accept="image/*" capture="environment" aria-describedby="diagnostic-result-image-hint diagnostic-result-image-error">
+            <label for="diagnostic-result-image">Resultado escaneado (imagen o DICOM)</label>
+            <input class="file-input" type="file" id="diagnostic-result-image" accept="image/*,.dcm,application/dicom" capture="environment" aria-describedby="diagnostic-result-image-hint diagnostic-result-image-error">
             <input type="hidden" id="diagnostic-result-image-data" name="resultImage" value="${escapeHtml(state.pendingResultImage)}">
-            <span class="field-hint" id="diagnostic-result-image-hint">Escanea o fotografía el documento del resultado: se guarda como imagen. En el celular abre la cámara; en la computadora, selecciona el archivo escaneado.</span>
-            <img id="diagnostic-result-image-preview" class="diagnostic-result-image-preview" alt="Vista previa del resultado escaneado"${state.pendingResultImage ? ` src="${escapeHtml(state.pendingResultImage)}"` : ' hidden'}>
+            <span class="field-hint" id="diagnostic-result-image-hint">Escanea o fotografía el documento del resultado: se guarda como imagen. También acepta archivos DICOM (.dcm) de imágenes médicas, que se conservan originales.</span>
+            <img id="diagnostic-result-image-preview" class="diagnostic-result-image-preview" alt="Vista previa del resultado escaneado"${state.pendingResultImage && !state.pendingDicomFile ? ` src="${escapeHtml(state.pendingResultImage)}"` : ' hidden'}>
+            <p class="field-hint" id="diagnostic-dicom-info"${state.pendingDicomMeta ? '' : ' hidden'}>${state.pendingDicomMeta ? escapeHtml(dicomMetaText(state.pendingDicomMeta)) : ''}</p>
             <button class="text-button scan-clear" type="button" data-action="clear-result-image" id="diagnostic-result-image-clear"${state.pendingResultImage ? '' : ' hidden'}>Quitar imagen</button>
             <p class="form-message" id="diagnostic-result-image-message" role="alert"></p>
             <span class="field-error" id="diagnostic-result-image-error" data-error-for="resultImage"></span>
@@ -2300,6 +2326,7 @@ function renderClinicalHistory(history) {
 function renderAdminPanel() {
   const today = new Date().toISOString().slice(0, 10);
   const canManageAreas = state.mode !== 'supabase' || state.profile?.app_role === 'admin';
+  const integrationBase = `${String(import.meta.env?.VITE_SUPABASE_URL ?? '').replace(/\/$/, '')}/functions/v1/hospital-integration`;
   const scheduleDoctors = appointmentDoctorsList();
   const scheduleDate = state.scheduleDate || today;
   return `
@@ -2432,6 +2459,23 @@ function renderAdminPanel() {
       <div class="form-actions">
         <button class="button button-primary" type="button" data-action="apply-weekly-templates"${(state.weeklySchedules ?? []).length ? '' : ' disabled'}>Generar cronograma de los próximos 7 días</button>
       </div>
+    </section>
+    <section class="panel admin-panel" aria-labelledby="integration-title" style="margin-top: var(--gap);">
+      <div class="work-heading">
+        <div>
+          <p class="eyebrow-text">Integración</p>
+          <h2 id="integration-title">HL7 / FHIR / DICOM</h2>
+        </div>
+      </div>
+      <p class="history-guidance">Endpoints de la Edge Function <strong>hospital-integration</strong> (despliegue: <code>supabase functions deploy hospital-integration</code>; secreto recomendado: <code>FHIR_API_KEY</code> vía cabecera <code>x-api-key</code>).</p>
+      <dl class="patient-facts">
+        <div><dt>FHIR Paciente</dt><dd><code>GET ${escapeHtml(integrationBase)}/fhir/Patient?identifier=&lt;DNI&gt;</code></dd></div>
+        <div><dt>FHIR Turnos</dt><dd><code>GET/POST ${escapeHtml(integrationBase)}/fhir/Appointment</code></dd></div>
+        <div><dt>FHIR Informes</dt><dd><code>GET ${escapeHtml(integrationBase)}/fhir/DiagnosticReport</code></dd></div>
+        <div><dt>FHIR Observaciones</dt><dd><code>GET ${escapeHtml(integrationBase)}/fhir/Observation?patient=&lt;id&gt;</code></dd></div>
+        <div><dt>HL7 entrante</dt><dd><code>POST ${escapeHtml(integrationBase)}/hl7</code> (ADT^A04, ORM^O01, ORU^R01)</dd></div>
+        <div><dt>DICOM</dt><dd>Archivos .dcm en Estudios: se guarda el original en el bucket privado <code>diagnostic-results</code> con sus metadatos; la ficha muestra descarga (sin visor PACS todavía).</dd></div>
+      </dl>
     </section>`;
 }
 
@@ -3404,6 +3448,13 @@ root.addEventListener('click', async (event) => {
   }
   if (action === 'clear-result-image') {
     state.pendingResultImage = '';
+    state.pendingDicomFile = null;
+    state.pendingDicomMeta = null;
+    const dicomInfo = document.querySelector('#diagnostic-dicom-info');
+    if (dicomInfo) {
+      dicomInfo.hidden = true;
+      dicomInfo.textContent = '';
+    }
     const data = document.querySelector('#diagnostic-result-image-data');
     const preview = document.querySelector('#diagnostic-result-image-preview');
     const picker = document.querySelector('#diagnostic-result-image');
@@ -3745,6 +3796,19 @@ root.addEventListener('click', async (event) => {
     if (!patientId) return;
     await runAiTask('warnings', 'medicine-warnings', medicineWarningsPayload(patientId));
   }
+  if (action === 'export-hl7-result') {
+    const order = state.diagnosticOrders.find((item) => item.id === button.dataset.orderId);
+    if (!order) return;
+    const patient = patientFor(encounterById(order.encounterId));
+    const text = buildHL7ResultMessage({ patient, order });
+    const blob = new Blob([text], { type: 'text/plain' });
+    const link = document.createElement('a');
+    link.href = URL.createObjectURL(blob);
+    link.download = `estudio-${order.id}.hl7`;
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+    return;
+  }
   if (action === 'ai-ocr-result') {
     const order = state.diagnosticOrders.find((item) => item.id === button.dataset.orderId);
     if (!order?.resultImage) return;
@@ -3927,6 +3991,13 @@ root.addEventListener('submit', async (event) => {
   if (form.id === 'diagnostic-result-form') {
     const fields = Object.fromEntries(new FormData(form));
     const image = String(fields.resultImage ?? '').trim();
+    if (state.pendingDicomFile) {
+      fields.resultFile = state.pendingDicomFile;
+      const metaLine = dicomMetaText(state.pendingDicomMeta);
+      if (metaLine) {
+        fields.resultDetails = [metaLine, String(fields.resultDetails ?? '').trim()].filter(Boolean).join('\n\n');
+      }
+    }
     if (image) {
       fields.resultSummary = String(fields.resultSummary ?? '').trim() || 'Resultado escaneado';
       fields.resultDetails = String(fields.resultDetails ?? '').trim()
@@ -3946,6 +4017,8 @@ root.addEventListener('submit', async (event) => {
         Object.assign(order, recordDiagnosticResult(order, fields));
       }
       state.pendingResultImage = '';
+      state.pendingDicomFile = null;
+      state.pendingDicomMeta = null;
       state.selectedDiagnosticOrderId = order.id;
       state.toast = state.mode === 'supabase'
         ? 'Resultado guardado en Supabase para revisión médica.'
@@ -4477,6 +4550,33 @@ root.addEventListener('change', async (event) => {
   const message = document.querySelector('#diagnostic-result-image-message');
   if (message) message.textContent = '';
   if (!file) return;
+  if (file.name.toLowerCase().endsWith('.dcm') || file.type.includes('dicom')) {
+    try {
+      const meta = parseDicomHeader(await file.arrayBuffer());
+      state.pendingDicomFile = file;
+      state.pendingDicomMeta = meta;
+      state.pendingResultImage = `dicom:${meta.sopInstanceUid || file.name}`;
+      const data = document.querySelector('#diagnostic-result-image-data');
+      const preview = document.querySelector('#diagnostic-result-image-preview');
+      const dicomInfo = document.querySelector('#diagnostic-dicom-info');
+      const clear = document.querySelector('#diagnostic-result-image-clear');
+      if (data) data.value = state.pendingResultImage;
+      if (preview) preview.hidden = true;
+      if (dicomInfo) {
+        dicomInfo.textContent = dicomMetaText(meta);
+        dicomInfo.hidden = false;
+      }
+      if (clear) clear.hidden = false;
+    } catch (error) {
+      state.pendingDicomFile = null;
+      state.pendingDicomMeta = null;
+      event.target.value = '';
+      if (message) message.textContent = error?.message ?? 'El archivo no es un DICOM válido.';
+    }
+    return;
+  }
+  state.pendingDicomFile = null;
+  state.pendingDicomMeta = null;
   try {
     const dataUrl = await compressImageFile(file);
     state.pendingResultImage = dataUrl;
