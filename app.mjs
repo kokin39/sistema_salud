@@ -94,6 +94,9 @@ const state = {
   appointmentTime: '08:00',
   pendingDicomFile: null,
   pendingDicomMeta: null,
+  medicationSearch: '',
+  medicationPatientId: null,
+  justDeliveredId: null,
   showAreaSelection: false,
   signupMode: false,
   signupError: '',
@@ -113,6 +116,9 @@ if (supabase) {
       state.consultSearch = '';
       state.doctors = [];
       state.appointments = [];
+      state.medicationSearch = '';
+      state.medicationPatientId = null;
+      state.justDeliveredId = null;
       state.schedules = [];
       state.weeklySchedules = [];
       state.appointmentPatientId = null;
@@ -651,7 +657,7 @@ function renderShell() {
       : ['ordered', 'collected', 'scheduled', 'in_progress', 'resulted'];
   const diagnosticCount = state.diagnosticOrders
     .filter((order) => diagnosticActionStatuses.includes(order.status)).length;
-  const activePrescriptionCount = state.prescriptions.filter((item) => item.status === 'active').length;
+  const activePrescriptionCount = state.prescriptions.filter((item) => item.status === 'active' && !item.dispensedAt).length;
   const allowedViews = viewsForUser();
   // Mostrar todas las opciones de navegación, pero marcar las no permitidas como deshabilitadas
   const visibleNavItems = navItems.map((item) => ({
@@ -1565,44 +1571,87 @@ function renderPrescriptionItem(item) {
 }
 
 function renderMedications() {
-  const groups = [];
-  const groupIndex = new Map();
-  [...state.prescriptions]
-    .sort((a, b) => new Date(b.prescribedAt) - new Date(a.prescribedAt))
-    .forEach((item) => {
-      const patient = patientFor(encounterById(item.encounterId));
-      const key = patient?.id ?? 'unknown';
-      if (!groupIndex.has(key)) {
-        const group = { patient, items: [] };
-        groupIndex.set(key, group);
-        groups.push(group);
-      }
-      groupIndex.get(key).items.push(item);
-    });
-  const activeCount = state.prescriptions.filter((item) => item.status === 'active').length;
+  const pendingItems = (state.prescriptions ?? []).filter(
+    (item) => item.status === 'active' && !item.dispensedAt,
+  );
+  const byPatient = new Map();
+  pendingItems.forEach((item) => {
+    const patient = patientFor(encounterById(item.encounterId));
+    const key = patient?.id ?? 'unknown';
+    if (!byPatient.has(key)) byPatient.set(key, { patient, items: [] });
+    byPatient.get(key).items.push(item);
+  });
+  const allGroups = [...byPatient.values()].sort(
+    (a, b) => String(a.patient?.name ?? '').localeCompare(String(b.patient?.name ?? ''), 'es'),
+  );
+  const query = String(state.medicationSearch ?? '').trim().toLocaleLowerCase('es')
+    .normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+  const matchesQuery = (patient) => {
+    if (!query) return true;
+    const text = `${patient?.name ?? ''} ${patient?.document ?? ''}`.toLocaleLowerCase('es')
+      .normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+    return text.includes(query);
+  };
+  const visibleGroups = allGroups.filter((group) => matchesQuery(group.patient));
+  const selectedGroup = byPatient.get(state.medicationPatientId) ?? null;
+  const selectedItems = selectedGroup
+    ? [...selectedGroup.items].sort((a, b) => new Date(b.prescribedAt) - new Date(a.prescribedAt))
+    : [];
+  const canDeliver = canProcessDiagnosticStudies();
+
   return `
-    <section class="panel medications-panel" aria-labelledby="medications-title">
-      <header class="panel-heading">
-        <div>
-          <h2 id="medications-title">Medicinas prescritas</h2>
-          <p class="panel-subtitle" id="patient-count">\${groups.length} pacientes</p><p class="panel-guidance">Estudios por realizar - Estados: Solicitado | Muestra recibida | Agendado | En proceso</p>} · ${activeCount} ${activeCount === 1 ? 'prescripción activa' : 'prescripciones activas'} de ${state.prescriptions.length} en total</p>
+    <div class="queue-layout consultation-layout">
+      <section class="panel queue-panel" aria-labelledby="medications-title">
+        <header class="panel-heading">
+          <div><h2 id="medications-title">Pacientes con medicinas</h2></div>
+        </header>
+        <div class="field">
+          <label for="medication-search">Buscar por nombre o DNI</label>
+          <input class="text-input" id="medication-search" name="query" type="search" value="${escapeHtml(state.medicationSearch ?? '')}" placeholder="Escribe nombre o DNI" autocomplete="off" aria-label="Buscar paciente por nombre o DNI">
         </div>
-      </header>
-      <p class="history-guidance">Lista de medicinas indicadas por el personal médico. La aplicación no sugiere dosis ni tratamientos.</p>
-      ${groups.length ? groups.map((group) => `
-        <section class="diagnostic-patient-group" aria-label="Medicinas de ${escapeHtml(group.patient?.name ?? 'ficha no disponible')}">
-          <div class="diagnostic-patient-head">
+        ${visibleGroups.length ? `<ul class="queue-list">${visibleGroups.map((group) => {
+          const isSelected = Boolean(selectedGroup && group.patient && selectedGroup.patient?.id === group.patient.id);
+          return `<li><button class="queue-row${isSelected ? ' selected' : ''}" type="button" data-action="select-medication-patient" data-patient-id="${escapeHtml(group.patient?.id ?? '')}" aria-pressed="${isSelected}">
             <span class="patient-initial patient-initial-large" aria-hidden="true">${escapeHtml(group.patient?.name.charAt(0) ?? '?')}</span>
-            <span class="diagnostic-patient-copy">
-              <strong>${escapeHtml(group.patient?.name ?? 'Ficha no disponible')}</strong>
-              <small>${state.mode === 'supabase' ? 'Documento' : 'DNI demo'} · ${escapeHtml(group.patient?.document ?? '—')} · ${patientAge(group.patient?.birthDate)} · ${group.items.length} ${group.items.length === 1 ? 'prescripción' : 'prescripciones'}</small>
-            </span>
+            <span class="queue-row-copy"><strong>${escapeHtml(group.patient?.name ?? 'Ficha no disponible')}</strong><small>${escapeHtml(group.patient?.document ?? '—')} · ${group.items.length} por entregar</small></span>
+          </button></li>`;
+        }).join('')}</ul>`
+          : `<div class="empty-state queue-empty"><p>${query ? 'Sin coincidencias para esa búsqueda.' : 'No hay medicinas pendientes de entrega.'}</p></div>`}
+      </section>
+      <section class="panel work-panel" aria-labelledby="medication-detail-title">
+        ${selectedGroup ? `
+          <div class="work-heading">
+            <div>
+              <p class="eyebrow-text">Medicinas del paciente</p>
+              <h2 id="medication-detail-title">${escapeHtml(selectedGroup.patient?.name ?? 'Ficha no disponible')}</h2>
+              <p class="work-subtitle">${escapeHtml(selectedGroup.patient?.document ?? '—')} · ${escapeHtml(patientAge(selectedGroup.patient?.birthDate))}</p>
+            </div>
           </div>
-          <ul class="prescription-list">${group.items.map((item) => renderPrescriptionItem(item)).join('')}</ul>
-        </section>`).join('')
-      : `<div class="empty-state queue-empty"><p>${state.mode === 'supabase' ? 'Aún no hay medicinas prescritas.' : 'Aún no hay medicinas prescritas en esta sesión de demostración.'}</p></div>`}
-      <p class="diagnostic-safety-note" role="note">Entorno de desarrollo con información ficticia. La aplicación no interpreta prescripciones ni genera tratamientos.</p>
-    </section>`;
+          <ul class="prescription-list">${selectedItems.map((item) => {
+            const justDelivered = state.justDeliveredId === item.id;
+            return `<li class="prescription-item${justDelivered ? ' delivered-flash' : ''}">
+              <div class="prescription-item-head">
+                <strong>${escapeHtml(item.medication)}</strong>
+                <span class="status-pill ${justDelivered ? 'status-positive' : 'status-warning'}">${justDelivered ? 'Entregada' : 'Pendiente'}</span>
+              </div>
+              <p class="prescription-copy">${escapeHtml(item.dose)} · ${escapeHtml(item.frequency)}${item.duration ? ` · ${escapeHtml(item.duration)}` : ''}</p>
+              ${item.notes ? `<p class="prescription-notes">${escapeHtml(item.notes)}</p>` : ''}
+              <div class="prescription-meta">
+                <span>Prescrita ${formatDate(item.prescribedAt, { hour: '2-digit', minute: '2-digit' })} por ${escapeHtml(staffName(item.prescribedBy) ?? '—')}</span>
+                ${justDelivered
+                  ? '<span class="status-pill status-positive">Entregada</span>'
+                  : canDeliver
+                    ? `<button class="button button-primary" type="button" data-action="dispense-prescription" data-prescription-id="${escapeHtml(item.id)}">Entregar</button>`
+                    : ''}
+              </div>
+            </li>`;
+          }).join('')}</ul>` : `
+          <div class="empty-state detail-empty">
+            <h2 id="medication-detail-title">Selecciona un paciente</h2>
+            <p>Haz clic en un paciente de la lista para ver sus medicinas pendientes de entrega.</p>
+          </div>`}
+      </section>
+    </div>`;
 }
 
 function renderClinicalHistoryScreen() {
@@ -3606,21 +3655,32 @@ root.addEventListener('click', async (event) => {
     renderShell();
     document.querySelector('h1')?.focus({ preventScroll: true });
   }
+  if (action === 'select-medication-patient') {
+    state.medicationPatientId = button.dataset.patientId || null;
+    renderShell();
+    return;
+  }
   if (action === 'dispense-prescription') {
     const prescription = state.prescriptions.find((item) => item.id === button.dataset.prescriptionId);
     if (!prescription) return;
     button.disabled = true;
+    // Confirmación visual: se marca en verde y sale de la lista de pendientes.
+    state.justDeliveredId = prescription.id;
+    renderShell();
+    await new Promise((resolve) => { setTimeout(resolve, 900); });
     try {
       if (state.mode === 'supabase') {
         await repository.dispensePrescription(prescription.id);
         await refreshRemoteWorkspace();
       } else {
-        const currentUserId = state.session?.user?.id ?? state.profile?.user_id ?? null;
+        const currentUserId = state.session?.user?.id ?? state.profile?.user_id ?? 'personal-demo';
         Object.assign(prescription, dispensePrescription(prescription, currentUserId));
       }
-      state.toast = 'Entrega de farmacia registrada.';
+      state.justDeliveredId = null;
+      state.toast = 'Medicina entregada.';
       renderShell();
     } catch (error) {
+      state.justDeliveredId = null;
       showActionError(null, error);
       if (button.isConnected) button.disabled = false;
     } finally {
@@ -4468,6 +4528,17 @@ root.addEventListener('input', (event) => {
     renderShell();
     const caret = document.querySelector('#appointment-specialty');
     caret?.focus();
+    return;
+  }
+  if (event.target.id === 'medication-search') {
+    const caret = event.target.selectionStart ?? event.target.value.length;
+    state.medicationSearch = event.target.value;
+    renderShell();
+    const input = document.querySelector('#medication-search');
+    if (input) {
+      input.focus();
+      input.setSelectionRange(caret, caret);
+    }
     return;
   }
   if (event.target.id === 'appointment-query') {

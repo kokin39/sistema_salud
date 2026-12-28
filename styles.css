@@ -100,6 +100,13 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 .appointment-day.button-primary small { color: var(--primary-ink); }
 .doctor-row.selected { border-color: #2563eb; background: #eef4ff; }
 .schedule-form { display: grid; gap: 10px; padding: 14px 0; border-top: 1px solid var(--rule); }
+.prescription-list { display: grid; gap: 12px; }
+.prescription-item { padding: 14px 16px; border: 1px solid var(--border); border-radius: var(--radius-card); background: var(--surface); transition: background-color .3s ease, border-color .3s ease; }
+.prescription-item.delivered-flash { background: var(--pill-positive-bg); border-color: #8fd0a8; }
+.prescription-item-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.prescription-copy { margin-top: 5px; color: var(--muted); font-size: 13px; }
+.prescription-notes { margin-top: 4px; font-size: 13px; }
+.prescription-meta { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; margin-top: 10px; color: var(--muted); font-size: 12px; }
 .photo-upload-field { width: min(300px, 100%); margin: 0 auto; }
 .profile-chip-text { display: grid; gap: 1px; min-width: 0; }
 .profile-chip-name { font-size: 13px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
