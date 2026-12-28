@@ -274,7 +274,7 @@ function pageTitle() {
     medicinas: ['Medicinas', 'Consulta las medicinas prescritas por el personal médico.'],
     records: ['Atenciones cerradas', state.mode === 'supabase' ? 'Consulta los encuentros completados.' : 'Consulta los encuentros completados en esta sesión de demostración.'],
     profile: ['Tu perfil', 'Actualiza tus nombres, apellidos y cargo. Se muestran en la barra lateral.'],
-    admin: ['Administración', 'Asigna áreas del día y carga el cronograma médico.'],
+    admin: ['Administración', 'Carga la plantilla semanal repetible de turnos y horarios de los doctores.'],
   }[state.page] ?? ['Sistema Salud', ''];
 }
 
@@ -2373,99 +2373,17 @@ function renderClinicalHistory(history) {
 }
 
 function renderAdminPanel() {
-  const today = new Date().toISOString().slice(0, 10);
-  const canManageAreas = state.mode !== 'supabase' || state.profile?.app_role === 'admin';
-  const integrationBase = `${String(import.meta.env?.VITE_SUPABASE_URL ?? '').replace(/\/$/, '')}/functions/v1/hospital-integration`;
   const scheduleDoctors = appointmentDoctorsList();
-  const scheduleDate = state.scheduleDate || today;
   return `
-    <section class="panel admin-panel" aria-labelledby="admin-title"${canManageAreas ? '' : ' hidden'}>
-      <div class="work-heading">
-        <div>
-          <p class="eyebrow-text">Administración del sistema</p>
-          <h2 id="admin-title">Asignación de áreas del día</h2>
-          <span class="small-count">${today}</span>
-        </div>
-        <button class="button button-secondary" type="button" data-action="navigate" data-view="${defaultViewForRole()}">Volver a mi área</button>
-      </div>
-      <p class="history-guidance">Designa a qué área le toca atender a cada miembro del personal hoy. Cada persona solo puede tener un área asignada por día. El área se muestra al iniciar sesión y se usa para mostrar quién está a cargo de cada acción.</p>
-      ${state.staffDirectory.length
-        ? `<table class="admin-table">
-             <thead>
-               <tr>
-                 <th>Personal</th>
-                 <th>Rol en el sistema</th>
-                 <th>Área asignada hoy</th>
-                 <th>Acción</th>
-               </tr>
-             </thead>
-             <tbody>
-               ${state.staffDirectory.map((member) => `
-                 <tr>
-                   <td>${escapeHtml(member.fullName)}</td>
-                   <td>${escapeHtml(member.appRole)}</td>
-                   <td>
-                     <select class="text-input" data-user-id="${escapeHtml(member.userId)}">
-                       <option value="">Sin asignar</option>
-                       ${DAILY_AREAS.map((area) => `
-                         <option value="${area.id}"${area.id === member.dailyArea ? ' selected' : ''}>${escapeHtml(area.label)}</option>
-                       `).join('')}
-                     </select>
-                   </td>
-                   <td>
-                     <button class="button button-secondary" type="button" data-action="assign-daily-area" data-user-id="${escapeHtml(member.userId)}">Guardar área</button>
-                   </td>
-                 </tr>
-               `).join('')}
-             </tbody>
-           </table>`
-        : `<div class="empty-state"><p>No hay personal registrado en el sistema.</p></div>`}
-      <p class="diagnostic-safety-note" role="note">Solo el rol <strong>administrador</strong> puede asignar áreas. Los cambios se guardan en Supabase y se reflejan al iniciar sesión cada día.</p>
-    </section>
-    <section class="panel admin-panel" aria-labelledby="schedule-title" style="margin-top: var(--gap);">
+    <section class="panel admin-panel" aria-labelledby="admin-title">
       <div class="work-heading">
         <div>
           <p class="eyebrow-text">Cronograma médico</p>
-          <h2 id="schedule-title">Turno y horario de atención por doctor</h2>
+          <h2 id="admin-title">Plantilla semanal repetible</h2>
         </div>
-        <div class="field">
-          <label for="schedule-date">Día</label>
-          <input class="text-input" id="schedule-date" name="scheduleDate" type="date" value="${escapeHtml(scheduleDate)}">
-        </div>
+        <button class="button button-secondary" type="button" data-action="navigate" data-view="${defaultViewForRole()}">Volver a mi área</button>
       </div>
-      <p class="history-guidance">Define si cada doctor atiende de mañana, tarde o noche y desde/hasta qué hora. En <strong>Pedir turno</strong> estos horarios se muestran junto a cada doctor; sin horario ese día, el doctor no aparece como disponible. Recepción y Administración pueden cargar el cronograma.</p>
-      ${scheduleDoctors.length ? scheduleDoctors.map((doctor) => {
-        const schedule = scheduleForDoctor(doctor.userId, scheduleDate);
-        const defaults = schedule
-          ? { start: schedule.startTime, end: schedule.endTime }
-          : SHIFT_DEFAULT_TIMES.manana;
-        return `<form class="schedule-form" id="schedule-form-${escapeHtml(doctor.userId)}" data-doctor-id="${escapeHtml(doctor.userId)}" novalidate>
-          <div class="work-heading">
-            <div><strong>Dr(a). ${escapeHtml(doctor.fullName)}</strong><p class="work-subtitle">${escapeHtml(doctorSpecialtyId(doctor) ? dailyAreaLabel(doctorSpecialtyId(doctor)) : 'Sin especialidad')}</p></div>
-            ${schedule ? `<span class="status-pill status-positive">${escapeHtml(shiftLabel(schedule.shift))} · ${escapeHtml(schedule.startTime)}–${escapeHtml(schedule.endTime)}</span>` : '<span class="status-pill status-neutral">Sin horario</span>'}
-          </div>
-          <div class="field-grid">
-            <div class="field">
-              <label>Turno</label>
-              <select class="text-input" name="shift">
-                <option value=""${!schedule ? ' selected' : ''}>Sin horario (no atiende)</option>
-                ${Object.entries(SHIFT_DEFAULT_TIMES).map(([value, times]) => `<option value="${value}"${schedule?.shift === value ? ' selected' : ''}>${escapeHtml(times.label)} (${times.start}–${times.end})</option>`).join('')}
-              </select>
-            </div>
-            <div class="field">
-              <label>Desde</label>
-              <input class="text-input" name="startTime" type="time" value="${escapeHtml(schedule?.startTime ?? defaults.start)}" required>
-            </div>
-            <div class="field">
-              <label>Hasta</label>
-              <input class="text-input" name="endTime" type="time" value="${escapeHtml(schedule?.endTime ?? defaults.end)}" required>
-            </div>
-          </div>
-          <div class="form-actions"><button class="button button-secondary" type="submit">Guardar horario</button></div>
-        </form>`;
-      }).join('') : '<div class="empty-state"><p>No hay doctores registrados para cargar el cronograma.</p></div>'}
-      <h3 style="margin-top: var(--gap);">Plantilla semanal repetible</h3>
-      <p class="history-guidance">Horario habitual por día de la semana. El horario de una fecha concreta (arriba) tiene prioridad; si un día no tiene horario cargado, se usa esta plantilla.</p>
+      <p class="history-guidance">Horario habitual de cada doctor por día de la semana: turno (mañana, tarde o noche) y desde/hasta qué hora atiende. En <strong>Pedir turno</strong> se muestra automáticamente según el día elegido. Recepción y Administración pueden cargarla.</p>
       <form class="schedule-form" id="weekly-schedule-form" novalidate>
         <div class="field-grid">
           <div class="field">
@@ -2508,23 +2426,6 @@ function renderAdminPanel() {
       <div class="form-actions">
         <button class="button button-primary" type="button" data-action="apply-weekly-templates"${(state.weeklySchedules ?? []).length ? '' : ' disabled'}>Generar cronograma de los próximos 7 días</button>
       </div>
-    </section>
-    <section class="panel admin-panel" aria-labelledby="integration-title" style="margin-top: var(--gap);">
-      <div class="work-heading">
-        <div>
-          <p class="eyebrow-text">Integración</p>
-          <h2 id="integration-title">HL7 / FHIR / DICOM</h2>
-        </div>
-      </div>
-      <p class="history-guidance">Endpoints de la Edge Function <strong>hospital-integration</strong> (despliegue: <code>supabase functions deploy hospital-integration</code>; secreto recomendado: <code>FHIR_API_KEY</code> vía cabecera <code>x-api-key</code>).</p>
-      <dl class="patient-facts">
-        <div><dt>FHIR Paciente</dt><dd><code>GET ${escapeHtml(integrationBase)}/fhir/Patient?identifier=&lt;DNI&gt;</code></dd></div>
-        <div><dt>FHIR Turnos</dt><dd><code>GET/POST ${escapeHtml(integrationBase)}/fhir/Appointment</code></dd></div>
-        <div><dt>FHIR Informes</dt><dd><code>GET ${escapeHtml(integrationBase)}/fhir/DiagnosticReport</code></dd></div>
-        <div><dt>FHIR Observaciones</dt><dd><code>GET ${escapeHtml(integrationBase)}/fhir/Observation?patient=&lt;id&gt;</code></dd></div>
-        <div><dt>HL7 entrante</dt><dd><code>POST ${escapeHtml(integrationBase)}/hl7</code> (ADT^A04, ORM^O01, ORU^R01)</dd></div>
-        <div><dt>DICOM</dt><dd>Archivos .dcm en Estudios: se guarda el original en el bucket privado <code>diagnostic-results</code> con sus metadatos; la ficha muestra descarga (sin visor PACS todavía).</dd></div>
-      </dl>
     </section>`;
 }
 
