@@ -130,6 +130,49 @@ async function fetchAllPages(buildQuery) {
   }
 }
 
+// Imágenes nuevas a Storage privado; los data URL antiguos se siguen leyendo.
+function isStoragePath(value) {
+  return Boolean(value) && !value.startsWith('data:') && !value.startsWith('http');
+}
+
+async function uploadDataImage(client, bucket, path, dataUrl) {
+  const blob = await (await fetch(dataUrl)).blob();
+  const { error } = await client.storage
+    .from(bucket)
+    .upload(path, blob, { contentType: blob.type || 'image/jpeg', upsert: true });
+  if (error) throw error;
+  return path;
+}
+
+async function signedImageUrl(client, bucket, value) {
+  if (!isStoragePath(value)) return value;
+  try {
+    const { data, error } = await client.storage.from(bucket).createSignedUrl(value, 3600);
+    return error ? value : data.signedUrl;
+  } catch {
+    return value;
+  }
+}
+
+async function signedDiagnosticImages(client, rows) {
+  const paths = [...new Set(rows.map((row) => row.result_image).filter(isStoragePath))];
+  if (!paths.length || !client.storage) return rows;
+  try {
+    const { data, error } = await client.storage
+      .from('diagnostic-results')
+      .createSignedUrls(paths, 3600);
+    if (error || !Array.isArray(data)) return rows;
+    const urlByPath = new Map(data.map((item) => [item.path, item.signedUrl]));
+    return rows.map((row) => (
+      urlByPath.has(row.result_image)
+        ? { ...row, result_image: urlByPath.get(row.result_image) }
+        : row
+    ));
+  } catch {
+    return rows;
+  }
+}
+
 export function createSupabaseRepository(client) {
   return {
     async getProfile(userId) {
@@ -139,7 +182,7 @@ export function createSupabaseRepository(client) {
         .eq('user_id', userId)
         .single();
       if (error) throw error;
-      return data;
+      return { ...data, photo_url: await signedImageUrl(client, 'profile-photos', data.photo_url) };
     },
 
     async getStaffDirectory() {
@@ -187,16 +230,23 @@ export function createSupabaseRepository(client) {
 
     async updateOwnProfile(userId, fields) {
       if (!userId) return;
+      let storedPhotoUrl = fields.photoUrl ?? undefined;
+      if (typeof storedPhotoUrl === 'string' && storedPhotoUrl.startsWith('data:')) {
+        storedPhotoUrl = await uploadDataImage(
+          client, 'profile-photos', `${userId}/photo.jpg`, storedPhotoUrl,
+        );
+      }
       const { error } = await client
         .from('staff_profiles')
         .update({
           full_name: fields.fullName ?? undefined,
           job_title: fields.jobTitle ?? undefined,
           specialty: fields.specialty ?? undefined,
-          photo_url: fields.photoUrl ?? undefined,
+          photo_url: storedPhotoUrl,
         })
         .eq('user_id', userId);
       if (error) throw error;
+      return storedPhotoUrl ? signedImageUrl(client, 'profile-photos', storedPhotoUrl) : undefined;
     },
 
     async getWorkspace() {
@@ -219,10 +269,11 @@ export function createSupabaseRepository(client) {
           .order('prescribed_at', { ascending: false })),
       ]);
 
+      const resolvedOrderRows = await signedDiagnosticImages(client, diagnosticOrderRows);
       return {
         patients: patientRows.map(mapPatient),
         encounters: encounterRows.map(mapEncounter),
-        diagnosticOrders: diagnosticOrderRows.map(mapDiagnosticOrder),
+        diagnosticOrders: resolvedOrderRows.map(mapDiagnosticOrder),
         prescriptions: prescriptionRows.map(mapPrescription),
       };
     },
@@ -336,11 +387,14 @@ export function createSupabaseRepository(client) {
 
     async submitDiagnosticResult(orderId, fields) {
       const image = String(fields.resultImage ?? '').trim();
+      const storedImage = image.startsWith('data:')
+        ? await uploadDataImage(client, 'diagnostic-results', `${orderId}.jpg`, image)
+        : (image || null);
       const { error } = await client.rpc('submit_diagnostic_result', {
         p_order_id: orderId,
         p_result_summary: String(fields.resultSummary ?? '').trim(),
         p_result_details: String(fields.resultDetails ?? '').trim(),
-        p_result_image: image || null,
+        p_result_image: storedImage,
       });
       if (error) throw error;
     },

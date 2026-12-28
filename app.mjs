@@ -3441,12 +3441,13 @@ root.addEventListener('submit', async (event) => {
       }
       if (repository && state.session?.user?.id) {
         try {
-          await repository.updateOwnProfile(state.session.user.id, {
+          const uploadedPhotoUrl = await repository.updateOwnProfile(state.session.user.id, {
             fullName: fullName || undefined,
             jobTitle: job || undefined,
             specialty: specialty || undefined,
             photoUrl: photoUrl || undefined,
           });
+          if (uploadedPhotoUrl && state.profile) state.profile.photo_url = uploadedPhotoUrl;
         } catch {
           // La actualización del perfil de auth.users es lo principal; se ignora el error de staff_profiles.
         }

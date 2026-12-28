@@ -138,6 +138,58 @@ test('diagnostic repository uses the guarded lifecycle RPCs', async () => {
   });
 });
 
+test('diagnostic result images upload to private storage and store the path', async () => {
+  const uploads = [];
+  const rpcCalls = [];
+  const repository = createSupabaseRepository({
+    rpc: async (name, args) => {
+      rpcCalls.push({ name, args });
+      return { data: null, error: null };
+    },
+    storage: {
+      from: (bucket) => ({
+        upload: async (path, blob) => {
+          uploads.push({ bucket, path, type: blob.type });
+          return { error: null };
+        },
+        createSignedUrl: async (path) => ({ data: { signedUrl: `https://signed.test/${path}` }, error: null }),
+      }),
+    },
+  });
+
+  await repository.submitDiagnosticResult('order-9', {
+    resultSummary: 'Resultado simulado.',
+    resultDetails: 'Datos ficticios.',
+    resultImage: 'data:image/jpeg;base64,/9j/4AAQ',
+  });
+
+  assert.deepEqual(uploads, [{ bucket: 'diagnostic-results', path: 'order-9.jpg', type: 'image/jpeg' }]);
+  assert.equal(rpcCalls[0].args.p_result_image, 'order-9.jpg');
+});
+
+test('stored profile photo paths are returned as signed urls', async () => {
+  const repository = createSupabaseRepository({
+    from: () => ({
+      select: () => ({
+        eq: () => ({
+          single: async () => ({
+            data: { user_id: 'user-1', full_name: 'Test', app_role: 'doctor', photo_url: 'user-1/photo.jpg' },
+            error: null,
+          }),
+        }),
+      }),
+    }),
+    storage: {
+      from: () => ({
+        createSignedUrl: async (path) => ({ data: { signedUrl: `https://signed.test/${path}` }, error: null }),
+      }),
+    },
+  });
+
+  const profile = await repository.getProfile('user-1');
+  assert.equal(profile.photo_url, 'https://signed.test/user-1/photo.jpg');
+});
+
 test('direct consultation entry uses the guarded RPCs', async () => {
   const calls = [];
   const repository = createSupabaseRepository({
