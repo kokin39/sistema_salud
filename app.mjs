@@ -41,6 +41,8 @@ import {
   shiftLabel,
   WEEKDAY_LABELS,
   isoWeekday,
+  weekdayOnOrAfter,
+  consecutiveWeekdays,
   MEDICAL_SPECIALTIES,
   SUPPORT_AREAS,
 } from './domain.mjs';
@@ -85,6 +87,7 @@ const state = {
   schedules: [],
   weeklySchedules: [],
   scheduleDate: new Date().toISOString().slice(0, 10),
+  scheduleWeekStart: Number(localStorage.getItem('schedules.weekStart')) || 4,
   appointmentSpecialty: 'pediatria',
   appointmentDate: new Date().toISOString().slice(0, 10),
   appointmentPatientId: null,
@@ -2374,6 +2377,8 @@ function renderClinicalHistory(history) {
 
 function renderAdminPanel() {
   const scheduleDoctors = appointmentDoctorsList();
+  const weekStartDate = weekdayOnOrAfter(appointmentToday(), state.scheduleWeekStart || 4);
+  const weekEndDate = addDaysIso(weekStartDate, 6);
   return `
     <section class="panel admin-panel" aria-labelledby="admin-title">
       <div class="work-heading">
@@ -2384,6 +2389,13 @@ function renderAdminPanel() {
         <button class="button button-secondary" type="button" data-action="navigate" data-view="${defaultViewForRole()}">Volver a mi área</button>
       </div>
       <p class="history-guidance">Horario habitual de cada doctor por día de la semana: turno (mañana, tarde o noche) y desde/hasta qué hora atiende. En <strong>Pedir turno</strong> se muestra automáticamente según el día elegido. Recepción y Administración pueden cargarla.</p>
+      <div class="field" style="max-width: 320px;">
+        <label for="schedule-week-start">Mi semana laboral empieza el</label>
+        <select class="text-input" id="schedule-week-start">
+          ${Object.entries(WEEKDAY_LABELS).map(([value, label]) => `<option value="${value}"${Number(value) === (state.scheduleWeekStart || 4) ? ' selected' : ''}>${escapeHtml(label)}</option>`).join('')}
+        </select>
+        <span class="field-hint">Se usa para repetir horarios y para generar el cronograma (ej.: jueves → miércoles).</span>
+      </div>
       <form class="schedule-form" id="weekly-schedule-form" novalidate>
         <div class="field-grid">
           <div class="field">
@@ -2416,7 +2428,7 @@ function renderAdminPanel() {
             <label>Repetir horario</label>
             <select class="text-input" name="repeatScope">
               <option value="single">Solo este día</option>
-              <option value="weekdays">Lunes a viernes</option>
+              <option value="weekdays">${escapeHtml(WEEKDAY_LABELS[state.scheduleWeekStart || 4])} a ${escapeHtml(WEEKDAY_LABELS[consecutiveWeekdays(state.scheduleWeekStart || 4, 5)[4]])}</option>
               <option value="all">Toda la semana (lun a dom)</option>
             </select>
           </div>
@@ -2432,7 +2444,7 @@ function renderAdminPanel() {
           </li>`;
         }).join('')}</ul>` : '<p class="empty-inline">Sin plantilla semanal cargada.</p>'}
       <div class="form-actions">
-        <button class="button button-primary" type="button" data-action="apply-weekly-templates"${(state.weeklySchedules ?? []).length ? '' : ' disabled'}>Generar cronograma de los próximos 7 días</button>
+        <button class="button button-primary" type="button" data-action="apply-weekly-templates"${(state.weeklySchedules ?? []).length ? '' : ' disabled'}>Generar cronograma: ${escapeHtml(formatAppointmentDay(weekStartDate))} → ${escapeHtml(formatAppointmentDay(weekEndDate))}</button>
       </div>
     </section>`;
 }
@@ -3237,9 +3249,9 @@ root.addEventListener('click', async (event) => {
     }
     try {
       let created = 0;
-      const today = appointmentToday();
+      const windowStart = weekdayOnOrAfter(appointmentToday(), state.scheduleWeekStart || 4);
       for (let offset = 0; offset < 7; offset++) {
-        const date = addDaysIso(today, offset);
+        const date = addDaysIso(windowStart, offset);
         const weekday = isoWeekday(date);
         for (const template of templates.filter((item) => item.weekday === weekday)) {
           // La plantilla manda: regenerar sobreescribe el horario concreto de esos 7 días.
@@ -4163,7 +4175,7 @@ root.addEventListener('submit', async (event) => {
     const targetWeekdays = repeatScope === 'all'
       ? [1, 2, 3, 4, 5, 6, 7]
       : repeatScope === 'weekdays'
-        ? [1, 2, 3, 4, 5]
+        ? consecutiveWeekdays(state.scheduleWeekStart || 4, 5)
         : [weekday];
     try {
       if (state.mode === 'supabase') {
@@ -4503,6 +4515,13 @@ root.addEventListener('input', (event) => {
 });
 
 root.addEventListener('change', async (event) => {
+  if (event.target.id === 'schedule-week-start') {
+    state.scheduleWeekStart = Number(event.target.value) || 4;
+    try { localStorage.setItem('schedules.weekStart', String(state.scheduleWeekStart)); } catch { /* sin persistencia */ }
+    renderShell();
+    document.querySelector('#schedule-week-start')?.focus();
+    return;
+  }
   if (event.target.id === 'schedule-date') {
     state.scheduleDate = event.target.value || appointmentToday();
     renderShell();

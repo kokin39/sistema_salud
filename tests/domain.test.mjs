@@ -22,6 +22,9 @@ import {
   SHIFT_DEFAULT_TIMES,
   shiftLabel,
   isoWeekday,
+  weekdayOnOrAfter,
+  consecutiveWeekdays,
+  workWeekWindow,
 } from '../domain.mjs';
 
 test('patient registration rejects an existing DNI, including whitespace differences', () => {
@@ -212,6 +215,16 @@ test('iso weekday maps Monday to 1 and Sunday to 7', () => {
   assert.equal(isoWeekday('2024-01-01'), 1); // lunes
   assert.equal(isoWeekday('2023-01-01'), 7); // domingo
   assert.equal(isoWeekday('2026-12-28'), 1); // lunes
+});
+
+test('work week can start Thursday and end Wednesday', () => {
+  assert.equal(isoWeekday('2026-12-31'), 4); // jueves
+  assert.equal(weekdayOnOrAfter('2026-12-27', 4), '2026-12-31'); // domingo -> próximo jueves
+  assert.equal(weekdayOnOrAfter('2026-12-31', 4), '2026-12-31'); // el mismo jueves
+  assert.deepEqual(consecutiveWeekdays(4, 5), [4, 5, 6, 7, 1]); // jueves a lunes
+  assert.deepEqual(workWeekWindow('2026-12-27', 4), [
+    '2026-12-31', '2027-01-01', '2027-01-02', '2027-01-03', '2027-01-04', '2027-01-05', '2027-01-06',
+  ]);
 });
 
 test('appointment availability counts encounters of today plus booked appointments', () => {

@@ -795,6 +795,29 @@ export function isoWeekday(dateIso) {
   return day === 0 ? 7 : day;
 }
 
+function addDaysToIso(dateIso, days) {
+  const date = new Date(`${dateIso}T12:00:00Z`);
+  date.setUTCDate(date.getUTCDate() + days);
+  return date.toISOString().slice(0, 10);
+}
+
+// Primera fecha >= dateIso cuyo día ISO es `weekday` (1=lun … 7=dom).
+export function weekdayOnOrAfter(dateIso, weekday) {
+  const diff = (weekday - isoWeekday(dateIso) + 7) % 7;
+  return addDaysToIso(dateIso, diff);
+}
+
+// `count` días de semana consecutivos desde `startWeekday` (con vuelta 7→1).
+export function consecutiveWeekdays(startWeekday, count) {
+  return Array.from({ length: count }, (_, index) => ((startWeekday - 1 + index) % 7) + 1);
+}
+
+// Ventana de la semana laboral: `days` fechas desde el próximo inicio elegido.
+export function workWeekWindow(dateIso, weekStart, days = 7) {
+  const start = weekdayOnOrAfter(dateIso, weekStart);
+  return Array.from({ length: days }, (_, index) => addDaysToIso(start, index));
+}
+
 export function shiftLabel(shift) {
   return SHIFT_DEFAULT_TIMES[shift]?.label ?? shift ?? '';
 }
