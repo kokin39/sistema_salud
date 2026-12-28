@@ -881,3 +881,20 @@ body:has(.study-image-screen[data-maximized="true"]) { overflow: hidden; }
 
 /* Scrollbar discreta para áreas con scroll interno */
 .queue-panel, .patient-list, .consult-results { scrollbar-width: thin; scrollbar-color: var(--control) transparent; }
+
+/* Cobertura completa de pantallas: tablas, pantallas-secundarias y acciones por fila */
+.admin-table { width: 100%; border-collapse: collapse; }
+.admin-table th { padding: 8px 10px; color: var(--muted); font-size: 12px; font-weight: 500; text-align: left; }
+.admin-table td { padding: 10px; border-top: 1px solid var(--rule); vertical-align: middle; }
+.admin-table select { min-width: 170px; }
+.patient-initial-large { width: 42px; height: 42px; font-size: 15px; }
+.text-button-success { color: var(--positive); font-weight: 600; }
+.topbar-area { display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px; border: 1px solid var(--border); border-radius: 999px; background: var(--raised); font-size: 12px; white-space: nowrap; }
+.history-screen, .results-screen, .prescription-screen, .study-order-screen { display: grid; gap: var(--gap); }
+.prescription-section { margin-top: 22px; }
+.study-result-report { display: grid; gap: 6px; align-content: start; min-width: 0; }
+.study-row-actions { display: flex; align-items: center; justify-content: flex-end; gap: 8px; }
+.heading-info { min-width: 0; }
+.area-selection-form { width: min(640px, 100%); }
+.area-label { font-weight: 500; }
+.consultation-layout { align-items: start; }
