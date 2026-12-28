@@ -1,16 +1,3 @@
--- =============================================================================
--- INSTALACIÓN COMPLETA (script único generado para el SQL Editor de Supabase)
--- Concatena, en orden, las 4 migraciones + seed:
---   1. migrations/20261222133000_initial_clinic_schema.sql
---   2. migrations/20261222143000_diagnostic_orders.sql
---   3. migrations/20261222190000_result_image.sql
---   4. migrations/20261222210000_prescriptions.sql
---   5. seed.sql (datos ficticios de demostración)
--- Es re-ejecutable: si algo ya existe, se omite o se reemplaza sin error.
--- IMPORTANTE: pega el archivo COMPLETO (Ctrl+A en el archivo, Ctrl+C;
---             Ctrl+A en el editor, Ctrl+V) y dale Run una sola vez.
--- =============================================================================
-
 create table if not exists public.staff_profiles (
   user_id uuid primary key references auth.users (id) on delete cascade,
   full_name text not null,
@@ -392,7 +379,6 @@ create policy "doctors update consultation records"
     (select public.current_staff_role()) in ('doctor', 'admin')
     and doctor_id = (select auth.uid())
   );
-
 alter table public.staff_profiles
   drop constraint if exists staff_profiles_app_role_check;
 
@@ -699,7 +685,6 @@ $$;
 
 revoke all on function public.review_diagnostic_order(uuid) from public, anon;
 grant execute on function public.review_diagnostic_order(uuid) to authenticated;
-
 -- Permite registrar el resultado de un estudio como imagen escaneada (foto o escaneo del documento),
 -- además del resumen y el informe en texto. Ejecutar en el SQL Editor del proyecto de desarrollo.
 
@@ -783,7 +768,6 @@ $$;
 
 revoke all on function public.submit_diagnostic_result(uuid, text, text, text) from public, anon;
 grant execute on function public.submit_diagnostic_result(uuid, text, text, text) to authenticated;
-
 -- Prescripciones de medicinas: el médico registra las medicinas que indicará al paciente
 -- desde la pantalla de Consulta. Ejecutar en el SQL Editor del proyecto de desarrollo,
 -- después de 20261222190000_result_image.sql.
@@ -908,7 +892,728 @@ $$;
 
 revoke all on function public.cancel_prescription(uuid) from public, anon;
 grant execute on function public.cancel_prescription(uuid) to authenticated;
+-- Ingreso directo a consulta: el personal médico puede abrir una atención sin
+-- pasar por recepción ni triaje. Cubre dos casos:
+--   1. Pacientes que regresan con resultados de estudios y no necesitan triaje.
+--   2. Urgencias que el médico decide atender de inmediato, saltando la cola.
+-- Ejecutar en el SQL Editor del proyecto de desarrollo, después de
+-- 20261222210000_prescriptions.sql.
 
+create or replace function public.open_consultation(p_patient_id uuid)
+returns uuid
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  new_encounter_id uuid;
+begin
+  if coalesce(public.current_staff_role(), 'pending') not in ('doctor', 'admin') then
+    raise exception 'El usuario no tiene permiso para abrir consultas.' using errcode = '42501';
+  end if;
+
+  if not exists (select 1 from public.patients as patient where patient.id = p_patient_id) then
+    raise exception 'La ficha del paciente no existe.' using errcode = '23503';
+  end if;
+
+  if exists (
+    select 1
+      from public.encounters as encounter
+      where encounter.patient_id = p_patient_id
+        and encounter.status <> 'closed'
+  ) then
+    raise exception 'El paciente ya tiene una atención abierta.' using errcode = '23505';
+  end if;
+
+  insert into public.encounters (patient_id, status)
+  values (p_patient_id, 'consultation')
+  returning id into new_encounter_id;
+
+  return new_encounter_id;
+end;
+$$;
+
+revoke all on function public.open_consultation(uuid) from public, anon;
+grant execute on function public.open_consultation(uuid) to authenticated;
+
+create or replace function public.skip_triage(p_encounter_id uuid)
+returns void
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  encounter_status text;
+begin
+  if coalesce(public.current_staff_role(), 'pending') not in ('doctor', 'admin') then
+    raise exception 'El usuario no tiene permiso para atender sin triaje.' using errcode = '42501';
+  end if;
+
+  select encounter.status
+    into encounter_status
+    from public.encounters as encounter
+    where encounter.id = p_encounter_id
+    for update;
+
+  if not found or encounter_status <> 'triage' then
+    raise exception 'La atención ya no está pendiente de triaje.' using errcode = '23514';
+  end if;
+
+  -- triaged_at queda nulo: la atención se registró sin mediciones de triaje.
+  update public.encounters
+    set status = 'consultation'
+    where id = p_encounter_id;
+end;
+$$;
+
+revoke all on function public.skip_triage(uuid) from public, anon;
+grant execute on function public.skip_triage(uuid) to authenticated;
+-- Permite al personal autenticado leer el directorio de nombres (user_id, full_name)
+-- para mostrar quién registró recepción, triaje, consulta, solicitud o informe de estudios.
+drop policy if exists "staff_profiles_select_own_or_admin" on public.staff_profiles;
+drop policy if exists "staff_profiles_select_authenticated" on public.staff_profiles;
+
+create policy "staff_profiles_select_authenticated"
+  on public.staff_profiles
+  for select
+  to authenticated
+  using (true);
+
+-- Permite que cada usuario actualice únicamente su propio nombre completo en staff_profiles,
+-- sin poder modificar su app_role.
+create or replace function public.update_own_staff_name(p_full_name text)
+returns void
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  cleaned text := trim(coalesce(p_full_name, ''));
+begin
+  if (select auth.uid()) is null then
+    raise exception 'Debes iniciar sesión para actualizar tu nombre.' using errcode = '42501';
+  end if;
+  if length(cleaned) < 3 or length(cleaned) > 120 then
+    raise exception 'El nombre debe tener entre 3 y 120 caracteres.' using errcode = '23514';
+  end if;
+
+  update public.staff_profiles
+    set full_name = cleaned
+    where user_id = (select auth.uid());
+end;
+$$;
+
+revoke all on function public.update_own_staff_name(text) from public, anon;
+grant execute on function public.update_own_staff_name(text) to authenticated;
+-- Asignación de área del día para cada miembro del personal.
+-- Un administrador designa a qué área le toca a cada persona cada día:
+-- recepción, triaje, consulta por especialidad, estudios, farmacia, etc.
+create table if not exists public.daily_staff_assignments (
+  id uuid primary key default gen_random_uuid(),
+  user_id uuid references public.staff_profiles (user_id) on delete cascade,
+  area text not null
+    check (
+      area in (
+        -- Áreas administrativas y de soporte
+        'reception', 'triage', 'diagnostics', 'medicinas', 'admin',
+        'archivo_medico', 'facturacion', 'mantenimiento', 'seguridad',
+        'limpieza', 'esterilizacion',
+        -- Especialidades médicas
+        'medicina_general', 'medicina_familiar', 'medicina_interna',
+        'pediatria', 'geriatria', 'cardiologia', 'urologia',
+        'traumatologia', 'ginecologia', 'obstetricia', 'dermatologia',
+        'oftalmologia', 'otorrinolaringologia', 'neurologia',
+        'psiquiatria', 'endocrinologia', 'gastroenterologia',
+        'nefrologia', 'neumologia', 'reumatologia', 'alergologia',
+        'hematologia', 'oncologia', 'cirugia_general', 'cirugia_plastica',
+        'anestesiologia', 'medicina_intensiva', 'medicina_nuclear',
+        'radiologia', 'patologia', 'laboratorio_clinico', 'bacteriologia',
+        'banco_sangre', 'kinesiologia', 'terapia_ocupacional',
+        'fonoaudiologia', 'nutricion', 'psicologia', 'trabajo_social',
+        'enfermeria_general', 'enfermeria_emergencias', 'odontologia',
+        'ortodoncia', 'implantologia', 'periodoncia', 'endodoncia',
+        'cirugia_oral'
+      )
+    ),
+  assigned_date date not null default current_date,
+  assigned_by uuid references public.staff_profiles (user_id) on delete set null,
+  created_at timestamptz not null default now(),
+  unique (user_id, assigned_date)
+);
+
+alter table public.daily_staff_assignments enable row level security;
+revoke all on public.daily_staff_assignments from anon, authenticated;
+grant select on public.daily_staff_assignments to authenticated;
+
+drop policy if exists "staff read own daily assignments" on public.daily_staff_assignments;
+create policy "staff read own daily assignments"
+  on public.daily_staff_assignments for select to authenticated
+  using (
+    user_id = (select auth.uid())
+    or (select public.current_staff_role()) = 'admin'
+  );
+
+drop policy if exists "admin manage daily assignments" on public.daily_staff_assignments;
+create policy "admin manage daily assignments"
+  on public.daily_staff_assignments for all to authenticated
+  using ((select public.current_staff_role()) = 'admin')
+  with check ((select public.current_staff_role()) = 'admin');
+
+create or replace function public.assign_daily_area(
+  p_user_id uuid,
+  p_area text
+)
+returns uuid
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  new_id uuid;
+begin
+  if coalesce(public.current_staff_role(), 'pending') <> 'admin' then
+    raise exception 'Solo el administrador puede asignar áreas del día.' using errcode = '42501';
+  end if;
+
+  insert into public.daily_staff_assignments (user_id, area, assigned_by)
+  values (p_user_id, p_area, (select auth.uid()))
+  on conflict (user_id, assigned_date) do update
+    set area = excluded.area,
+        assigned_by = excluded.assigned_by,
+        created_at = now()
+  returning id into new_id;
+
+  return new_id;
+end;
+$$;
+
+revoke all on function public.assign_daily_area(uuid, text) from public, anon;
+grant execute on function public.assign_daily_area(uuid, text) to authenticated;
+
+-- Campos de dispensa en prescripciones: quién dispensó (farmacéutico) y cuándo.
+alter table public.prescriptions
+  add column if not exists dispensed_by uuid references public.staff_profiles (user_id) on delete set null,
+  add column if not exists dispensed_at timestamptz;
+
+create or replace function public.dispense_prescription(p_prescription_id uuid)
+returns void
+language plpgsql
+security definer
+set search_path = ''
+as $$
+begin
+  if coalesce(public.current_staff_role(), 'pending') not in ('diagnostics', 'admin') then
+    raise exception 'Solo el personal de farmacia puede dispensar medicinas.' using errcode = '42501';
+  end if;
+
+  update public.prescriptions
+    set dispensed_by = (select auth.uid()),
+        dispensed_at = now()
+  where id = p_prescription_id
+    and status = 'active'
+    and dispensed_at is null;
+
+  if not found then
+    raise exception 'La prescripción no existe, ya está anulada o ya fue dispensada.' using errcode = '23514';
+  end if;
+end;
+$$;
+
+revoke all on function public.dispense_prescription(uuid) from public, anon;
+grant execute on function public.dispense_prescription(uuid) to authenticated;
+
+-- Asegurar que las prescripciones sigan siendo legibles por todo el personal activo.
+drop policy if exists "active staff read prescriptions" on public.prescriptions;
+create policy "active staff read prescriptions"
+  on public.prescriptions for select to authenticated
+  using ((select public.current_staff_role()) in ('reception', 'triage', 'doctor', 'diagnostics', 'admin'));
+-- Migración idempotente: actualiza daily_staff_assignments para aceptar todas las áreas médicas.
+-- Ejecutar si la migración anterior ya se aplicó y falló por políticas duplicadas.
+
+-- 1. Actualizar el CHECK constraint de la tabla existente para incluir todas las áreas médicas
+alter table public.daily_staff_assignments
+  drop constraint if exists daily_staff_assignments_area_check;
+
+alter table public.daily_staff_assignments
+  add constraint daily_staff_assignments_area_check
+  check (
+    area in (
+      -- Áreas administrativas y de soporte
+      'reception', 'triage', 'diagnostics', 'medicinas', 'admin',
+      'archivo_medico', 'facturacion', 'mantenimiento', 'seguridad',
+      'limpieza', 'esterilizacion',
+      -- Especialidades médicas
+      'medicina_general', 'medicina_familiar', 'medicina_interna',
+      'pediatria', 'geriatria', 'cardiologia', 'urologia',
+      'traumatologia', 'ginecologia', 'obstetricia', 'dermatologia',
+      'oftalmologia', 'otorrinolaringologia', 'neurologia',
+      'psiquiatria', 'endocrinologia', 'gastroenterologia',
+      'nefrologia', 'neumologia', 'reumatologia', 'alergologia',
+      'hematologia', 'oncologia', 'cirugia_general', 'cirugia_plastica',
+      'anestesiologia', 'medicina_intensiva', 'medicina_nuclear',
+      'radiologia', 'patologia', 'laboratorio_clinico', 'bacteriologia',
+      'banco_sangre', 'kinesiologia', 'terapia_ocupacional',
+      'fonoaudiologia', 'nutricion', 'psicologia', 'trabajo_social',
+      'enfermeria_general', 'enfermeria_emergencias', 'odontologia',
+      'ortodoncia', 'implantologia', 'periodoncia', 'endodoncia',
+      'cirugia_oral'
+    )
+  );
+
+-- 2. Recrear políticas RLS de forma idempotente (drop + create)
+drop policy if exists "staff read own daily assignments" on public.daily_staff_assignments;
+create policy "staff read own daily assignments"
+  on public.daily_staff_assignments for select to authenticated
+  using (
+    user_id = (select auth.uid())
+    or (select public.current_staff_role()) = 'admin'
+  );
+
+drop policy if exists "admin manage daily assignments" on public.daily_staff_assignments;
+create policy "admin manage daily assignments"
+  on public.daily_staff_assignments for all to authenticated
+  using ((select public.current_staff_role()) = 'admin')
+  with check ((select public.current_staff_role()) = 'admin');
+
+-- 3. Asegurar que la función assign_daily_area exista (create or replace)
+create or replace function public.assign_daily_area(
+  p_user_id uuid,
+  p_area text
+)
+returns uuid
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  new_id uuid;
+begin
+  if coalesce(public.current_staff_role(), 'pending') <> 'admin' then
+    raise exception 'Solo el administrador puede asignar áreas del día.' using errcode = '42501';
+  end if;
+
+  insert into public.daily_staff_assignments (user_id, area, assigned_by)
+  values (p_user_id, p_area, (select auth.uid()))
+  on conflict (user_id, assigned_date) do update
+    set area = excluded.area,
+        assigned_by = excluded.assigned_by,
+        created_at = now()
+  returning id into new_id;
+
+  return new_id;
+end;
+$$;
+
+revoke all on function public.assign_daily_area(uuid, text) from public, anon;
+grant execute on function public.assign_daily_area(uuid, text) to authenticated;
+
+-- 4. Asegurar columnas de dispensa en prescripciones (idempotente)
+alter table public.prescriptions
+  add column if not exists dispensed_by uuid references public.staff_profiles (user_id) on delete set null,
+  add column if not exists dispensed_at timestamptz;
+
+create or replace function public.dispense_prescription(p_prescription_id uuid)
+returns void
+language plpgsql
+security definer
+set search_path = ''
+as $$
+begin
+  if coalesce(public.current_staff_role(), 'pending') not in ('diagnostics', 'admin') then
+    raise exception 'Solo el personal de farmacia puede dispensar medicinas.' using errcode = '42501';
+  end if;
+
+  update public.prescriptions
+    set dispensed_by = (select auth.uid()),
+        dispensed_at = now()
+  where id = p_prescription_id
+    and status = 'active'
+    and dispensed_at is null;
+
+  if not found then
+    raise exception 'La prescripción no existe, ya está anulada o ya fue dispensada.' using errcode = '23514';
+  end if;
+end;
+$$;
+
+revoke all on function public.dispense_prescription(uuid) from public, anon;
+grant execute on function public.dispense_prescription(uuid) to authenticated;
+
+-- 5. Política de lectura de prescripciones (idempotente)
+drop policy if exists "active staff read prescriptions" on public.prescriptions;
+create policy "active staff read prescriptions"
+  on public.prescriptions for select to authenticated
+  using ((select public.current_staff_role()) in ('reception', 'triage', 'doctor', 'diagnostics', 'admin'));
+-- Permitir que cualquier usuario autenticado gestione su propia área del día.
+-- Ejecutar en el SQL Editor de Supabase después de la migración de daily_staff_assignments.
+
+-- Política para que cualquier usuario pueda leer/insertar/actualizar SU PROPIA asignación diaria
+drop policy if exists "staff manage own daily assignments" on public.daily_staff_assignments;
+create policy "staff manage own daily assignments"
+  on public.daily_staff_assignments for all to authenticated
+  using (user_id = (select auth.uid()))
+  with check (user_id = (select auth.uid()));
+
+-- Función para que cualquier usuario establezca su propia área del día (security definer)
+create or replace function public.set_own_daily_area(p_area text)
+returns uuid
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  new_id uuid;
+begin
+  insert into public.daily_staff_assignments (user_id, area, assigned_by)
+  values ((select auth.uid()), p_area, (select auth.uid()))
+  on conflict (user_id, assigned_date) do update
+    set area = excluded.area,
+        assigned_by = excluded.assigned_by,
+        created_at = now()
+  returning id into new_id;
+
+  return new_id;
+end;
+$$;
+
+revoke all on function public.set_own_daily_area(text) from public, anon;
+grant execute on function public.set_own_daily_area(text) to authenticated;
+-- Control de cupos de pacientes por doctor por día.
+-- Cada doctor puede atender máximo 20 pacientes regulares + 2 esporádicos por día.
+
+-- Campos en encounters para rastrear doctor asignado y tipo de paciente
+alter table public.encounters
+  add column if not exists doctor_id uuid references public.staff_profiles (user_id) on delete set null,
+  add column if not exists patient_type text
+    check (patient_type in ('regular', 'sporadic'));
+
+-- Índice para consultas rápidas por doctor y fecha
+create index if not exists encounters_doctor_date_idx
+  on public.encounters (doctor_id, arrived_at);
+
+-- Función para contar pacientes de un doctor hoy (regulares y esporádicos por separado)
+create or replace function public.count_doctor_patients_today(p_doctor_id uuid)
+returns table (
+  patient_type text,
+  patient_count integer
+)
+language plpgsql
+security definer
+set search_path = ''
+as $$
+begin
+  return query
+  select
+    coalesce(e.patient_type, 'regular') as patient_type,
+    count(*) as patient_count
+  from public.encounters as e
+  where e.doctor_id = p_doctor_id
+    and e.status in ('consultation', 'closed')
+    and e.arrived_at >= current_date
+    and e.arrived_at < current_date + interval '1 day'
+  group by coalesce(e.patient_type, 'regular');
+end;
+$$;
+
+revoke all on function public.count_doctor_patients_today(uuid) from public, anon;
+grant execute on function public.count_doctor_patients_today(uuid) to authenticated;
+
+-- Política para que doctores lean sus propios pacientes de hoy
+drop policy if exists "doctors read own patients today" on public.encounters;
+create policy "doctors read own patients today"
+  on public.encounters for select to authenticated
+  using (
+    (select public.current_staff_role()) in ('doctor', 'admin')
+    and doctor_id = (select auth.uid())
+    and arrived_at >= current_date
+    and arrived_at < current_date + interval '1 day'
+  );
+
+-- Política para que doctores actualicen sus propios pacientes (asignar doctor_id, patient_type)
+drop policy if exists "doctors update own encounters" on public.encounters;
+create policy "doctors update own encounters"
+  on public.encounters for update to authenticated
+  using (
+    (select public.current_staff_role()) in ('doctor', 'admin')
+    and doctor_id = (select auth.uid())
+  )
+  with check (
+    (select public.current_staff_role()) in ('doctor', 'admin')
+    and doctor_id = (select auth.uid())
+  );
+-- Agregar campos de especialidad y foto de perfil a staff_profiles.
+-- Ejecutar en el SQL Editor de Supabase después de las migraciones previas.
+
+alter table public.staff_profiles
+  add column if not exists job_title text,
+  add column if not exists specialty text,
+  add column if not exists photo_url text;
+
+-- Permitir que los usuarios autenticados actualicen su propia fila
+-- (nombre, cargo, especialidad y foto de perfil)
+drop policy if exists "staff update own" on public.staff_profiles;
+create policy "staff update own"
+  on public.staff_profiles for update to authenticated
+  using (user_id = (select auth.uid()))
+  with check (user_id = (select auth.uid()));
+
+-- Permitir que cualquier usuario autenticado lea la especialidad y foto de otros
+-- (para mostrar en triaje, consulta, etc.)
+drop policy if exists "staff read specialty and photo" on public.staff_profiles;
+create policy "staff read specialty and photo"
+  on public.staff_profiles for select to authenticated
+  using (true);
+-- Sincronizar staff_profiles con los metadatos de auth.users al crear una cuenta.
+-- El trigger handle_new_auth_user ahora toma en cuenta first_name/last_name,
+-- job_title, specialty y photo_url enviados en signUp.
+
+create or replace function public.handle_new_auth_user()
+returns trigger
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_full_name text;
+  v_app_role text;
+  v_job_title text;
+  v_specialty text;
+  v_photo_url text;
+begin
+  v_job_title := nullif(trim(coalesce(new.raw_user_meta_data ->> 'job_title', '')), '');
+  v_specialty := nullif(trim(coalesce(new.raw_user_meta_data ->> 'specialty', '')), '');
+  v_photo_url := nullif(trim(coalesce(new.raw_user_meta_data ->> 'photo_url', '')), '');
+
+  v_full_name := nullif(trim(coalesce(
+    nullif(trim(coalesce(new.raw_user_meta_data ->> 'full_name', '')), ''),
+    nullif(trim(coalesce((new.raw_user_meta_data ->> 'first_name') || ' ' || (new.raw_user_meta_data ->> 'last_name'))), '')
+  )), '');
+
+  if v_full_name is null then
+    v_full_name := nullif(trim(coalesce(new.email, '')), '');
+  end if;
+  if v_full_name is null or v_full_name = '' then
+    v_full_name := 'Personal pendiente';
+  end if;
+
+  v_app_role := case
+    when v_job_title = 'Doctor / Médico' then 'doctor'
+    when v_job_title = 'Digitador / Recepción' then 'reception'
+    when v_job_title = 'Administración' then 'admin'
+    else 'pending'
+  end;
+
+  insert into public.staff_profiles (user_id, full_name, app_role, job_title, specialty, photo_url)
+  values (new.id, v_full_name, v_app_role, v_job_title, v_specialty, v_photo_url);
+
+  return new;
+end;
+$$;
+
+revoke all on function public.handle_new_auth_user() from public, anon, authenticated;
+-- Otorgar permisos de actualización sobre las columnas agregadas a staff_profiles
+-- (job_title, specialty, photo_url). Sin estos grants, updateOwnProfile falla
+-- silenciosamente con 42501 "permission denied for column".
+-- Ejecutar en el SQL Editor de Supabase después de las migraciones previas.
+
+grant update (job_title, specialty, photo_url)
+  on public.staff_profiles
+  to authenticated;
+-- Diagnóstico estructurado (CIE-10) en la consulta y auditoría automática.
+-- Ejecutar en el SQL Editor de Supabase (o vía migraciones) una sola vez.
+
+alter table public.consultation_records
+  add column if not exists diagnosis_code text
+    check (diagnosis_code is null or diagnosis_code ~ '^[A-Z][0-9]{2}(\.[0-9A-Z]{1,4})?$'),
+  add column if not exists diagnosis_name text;
+
+-- Nueva firma de save_consultation con diagnóstico (reemplaza la de 3 parámetros)
+drop function if exists public.save_consultation(uuid, text, text);
+
+create or replace function public.save_consultation(
+  p_encounter_id uuid,
+  p_notes text,
+  p_plan text,
+  p_diagnosis_code text default null,
+  p_diagnosis_name text default null
+)
+returns void
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  encounter_status text;
+begin
+  if coalesce(public.current_staff_role(), 'pending') not in ('doctor', 'admin') then
+    raise exception 'El usuario no tiene permiso para registrar consultas.' using errcode = '42501';
+  end if;
+
+  select encounter.status
+    into encounter_status
+    from public.encounters as encounter
+    where encounter.id = p_encounter_id
+    for update;
+
+  if not found or encounter_status <> 'consultation' then
+    raise exception 'La atención no está en la cola de consulta.' using errcode = '23514';
+  end if;
+
+  if coalesce(public.current_staff_role(), 'pending') <> 'admin'
+     and exists (
+       select 1
+         from public.consultation_records as consultation
+         where consultation.encounter_id = p_encounter_id
+           and consultation.doctor_id is distinct from (select auth.uid())
+     ) then
+    raise exception 'Solo el profesional que registró la consulta puede modificarla.' using errcode = '42501';
+  end if;
+
+  insert into public.consultation_records (encounter_id, notes, plan, diagnosis_code, diagnosis_name, doctor_id)
+  values (p_encounter_id, p_notes, p_plan, p_diagnosis_code, p_diagnosis_name, (select auth.uid()))
+  on conflict (encounter_id) do update
+    set notes = excluded.notes,
+        plan = excluded.plan,
+        diagnosis_code = excluded.diagnosis_code,
+        diagnosis_name = excluded.diagnosis_name,
+        recorded_at = now();
+end;
+$$;
+
+revoke all on function public.save_consultation(uuid, text, text, text, text) from public, anon;
+grant execute on function public.save_consultation(uuid, text, text, text, text) to authenticated;
+
+-- Auditoría automática de cambios clínicos (solo lectura para admin)
+create table if not exists public.audit_events (
+  id uuid primary key default gen_random_uuid(),
+  actor_id uuid references auth.users (id) on delete set null,
+  actor_role text,
+  action text not null,
+  entity text not null,
+  entity_id uuid,
+  detail jsonb not null default '{}'::jsonb,
+  created_at timestamptz not null default now()
+);
+
+alter table public.audit_events enable row level security;
+
+drop policy if exists "admins read audit events" on public.audit_events;
+create policy "admins read audit events"
+  on public.audit_events for select to authenticated
+  using ((select public.current_staff_role()) = 'admin');
+
+create or replace function public.audit_write()
+returns trigger
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_entity_id uuid;
+  v_detail jsonb;
+begin
+  if TG_TABLE_NAME = 'consultation_records' then
+    -- Su PK es encounter_id, no id
+    if TG_OP = 'INSERT' then
+      v_entity_id := new.encounter_id;
+    elsif TG_OP = 'DELETE' then
+      v_entity_id := old.encounter_id;
+    else
+      v_entity_id := new.encounter_id;
+    end if;
+  elsif TG_OP = 'INSERT' then
+    v_entity_id := new.id;
+  elsif TG_OP = 'DELETE' then
+    v_entity_id := old.id;
+  else
+    v_entity_id := new.id;
+  end if;
+
+  if TG_OP = 'INSERT' then
+    v_detail := jsonb_build_object('status', to_jsonb(new) ->> 'status');
+  elsif TG_OP = 'DELETE' then
+    v_detail := jsonb_build_object('status', to_jsonb(old) ->> 'status');
+  else
+    v_detail := jsonb_build_object(
+      'old_status', to_jsonb(old) ->> 'status',
+      'new_status', to_jsonb(new) ->> 'status'
+    );
+  end if;
+
+  insert into public.audit_events (actor_id, actor_role, action, entity, entity_id, detail)
+  values (
+    (select auth.uid()),
+    (select public.current_staff_role()),
+    TG_OP,
+    TG_TABLE_NAME,
+    v_entity_id,
+    v_detail
+  );
+  return coalesce(new, old);
+end;
+$$;
+
+revoke all on function public.audit_write() from public, anon, authenticated;
+
+drop trigger if exists audit_encounters on public.encounters;
+create trigger audit_encounters
+  after insert or update or delete on public.encounters
+  for each row execute function public.audit_write();
+
+drop trigger if exists audit_consultation_records on public.consultation_records;
+create trigger audit_consultation_records
+  after insert or update or delete on public.consultation_records
+  for each row execute function public.audit_write();
+
+drop trigger if exists audit_diagnostic_orders on public.diagnostic_orders;
+create trigger audit_diagnostic_orders
+  after insert or update or delete on public.diagnostic_orders
+  for each row execute function public.audit_write();
+
+drop trigger if exists audit_prescriptions on public.prescriptions;
+create trigger audit_prescriptions
+  after insert or update or delete on public.prescriptions
+  for each row execute function public.audit_write();
+-- RLS por especialidad en encounters: reemplaza la lectura amplia a todo el
+-- personal activo. Cada rol solo lee las atenciones que le corresponden:
+-- admin todo; doctor las suyas y las de colegas de su misma especialidad
+-- (continuidad entre turnos / estudios); triaje solo la cola en triaje;
+-- recepción solo las que creó.
+-- OJO: aplicar solo después de probar con una cuenta de cada rol, porque
+-- restringe accesos que hoy la app muestra filtrados únicamente en pantalla.
+
+drop policy if exists "active staff read encounter queue" on public.encounters;
+drop policy if exists "doctors read own patients today" on public.encounters;
+drop policy if exists "encounters read by role and specialty" on public.encounters;
+
+create policy "encounters read by role and specialty"
+  on public.encounters for select to authenticated
+  using (
+    (select public.current_staff_role()) = 'admin'
+    or (
+      (select public.current_staff_role()) = 'doctor'
+      and (
+        doctor_id = (select auth.uid())
+        or exists (
+          select 1
+          from public.staff_profiles as mine
+          join public.staff_profiles as theirs
+            on theirs.specialty = mine.specialty
+          where mine.user_id = (select auth.uid())
+            and mine.specialty is not null
+            and theirs.user_id = encounters.doctor_id
+        )
+      )
+    )
+    or (
+      (select public.current_staff_role()) = 'triage'
+      and status = 'triage'
+    )
+    or (
+      (select public.current_staff_role()) = 'reception'
+      and created_by = (select auth.uid())
+    )
+  );
 -- Registros enteramente ficticios para pruebas locales; nunca usar pacientes reales.
 insert into public.patients (id, document_number, full_name, birth_date, sex, phone)
 values

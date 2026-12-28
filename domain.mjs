@@ -194,19 +194,122 @@ export function createDemoState() {
     pendingResultImage: '',
     menuOpen: false,
     toast: '',
+    dailyAssignments: [],
+    nextDailyAssignmentSequence: 1,
   };
 }
 
 export const JOB_TITLES = [
   'Doctor / Médico',
   'Enfermera / Enfermero',
-  'Técnico/a de estudios',
+  'Digitador / Recepción',
+  'Radiólogo / Radiología',
+  'Ecografista / Ecografía',
+  'Laboratorio clínico',
   'Farmacéutico/a',
-  'Recepción',
-  'Triaje',
   'Administración',
   'Otro',
 ];
+
+export const DAILY_AREAS = [
+  // Áreas administrativas y de soporte
+  { id: 'reception', label: 'Recepción / Admisión' },
+  { id: 'triage', label: 'Triaje / Enfermería de Ingreso' },
+  { id: 'diagnostics', label: 'Estudios / Diagnóstico' },
+  { id: 'medicinas', label: 'Farmacia' },
+  { id: 'admin', label: 'Administración' },
+  { id: 'archivo_medico', label: 'Archivo Médico / Registros' },
+  { id: 'facturacion', label: 'Facturación / Caja' },
+  { id: 'mantenimiento', label: 'Mantenimiento' },
+  { id: 'seguridad', label: 'Seguridad' },
+  { id: 'limpieza', label: 'Limpieza e Higiene' },
+  { id: 'esterilizacion', label: 'Esterilización / CSSD' },
+
+  // Especialidades médicas
+  { id: 'medicina_general', label: 'Medicina General / Médico General' },
+  { id: 'medicina_familiar', label: 'Medicina Familiar' },
+  { id: 'medicina_interna', label: 'Medicina Interna' },
+  { id: 'pediatria', label: 'Pediatría' },
+  { id: 'geriatria', label: 'Geriatría' },
+  { id: 'cardiologia', label: 'Cardiología' },
+  { id: 'urologia', label: 'Urología' },
+  { id: 'traumatologia', label: 'Traumatología y Ortopedia' },
+  { id: 'ginecologia', label: 'Ginecología y Obstetricia' },
+  { id: 'obstetricia', label: 'Obstetricia / Matrona' },
+  { id: 'dermatologia', label: 'Dermatología' },
+  { id: 'oftalmologia', label: 'Oftalmología' },
+  { id: 'otorrinolaringologia', label: 'Otorrinolaringología (ORL)' },
+  { id: 'neurologia', label: 'Neurología' },
+  { id: 'psiquiatria', label: 'Psiquiatría' },
+  { id: 'endocrinologia', label: 'Endocrinología' },
+  { id: 'gastroenterologia', label: 'Gastroenterología' },
+  { id: 'nefrologia', label: 'Nefrología' },
+  { id: 'neumologia', label: 'Neumología' },
+  { id: 'reumatologia', label: 'Reumatología' },
+  { id: 'alergologia', label: 'Alergología e Inmunología' },
+  { id: 'hematologia', label: 'Hematología' },
+  { id: 'oncologia', label: 'Oncología' },
+  { id: 'cirugia_general', label: 'Cirugía General' },
+  { id: 'cirugia_plastica', label: 'Cirugía Plástica y Reconstructiva' },
+  { id: 'anestesiologia', label: 'Anestesiología' },
+  { id: 'medicina_intensiva', label: 'Medicina Intensiva (UCI)' },
+  { id: 'medicina_nuclear', label: 'Medicina Nuclear' },
+  { id: 'radiologia', label: 'Radiología e Imagenología' },
+  { id: 'patologia', label: 'Patología Clínica' },
+  { id: 'laboratorio_clinico', label: 'Laboratorio Clínico' },
+  { id: 'bacteriologia', label: 'Bacteriología y Clínica' },
+  { id: 'banco_sangre', label: 'Banco de Sangre / Hemoterapia' },
+  { id: 'kinesiologia', label: 'Kinesiología / Fisioterapia' },
+  { id: 'terapia_ocupacional', label: 'Terapia Ocupacional' },
+  { id: 'fonoaudiologia', label: 'Fonoaudiología / Logopedia' },
+  { id: 'nutricion', label: 'Nutrición y Dietética' },
+  { id: 'psicologia', label: 'Psicología' },
+  { id: 'trabajo_social', label: 'Trabajo Social' },
+  { id: 'enfermeria_general', label: 'Enfermería General' },
+  { id: 'enfermeria_emergencias', label: 'Enfermería de Emergencias' },
+  { id: 'odontologia', label: 'Odontología General' },
+  { id: 'ortodoncia', label: 'Ortodoncia' },
+  { id: 'implantologia', label: 'Implantología Dental' },
+  { id: 'periodoncia', label: 'Periodoncia' },
+  { id: 'endodoncia', label: 'Endodoncia' },
+  { id: 'cirugia_oral', label: 'Cirugía Oral y Maxilofacial' },
+];
+
+export function dailyAreaLabel(areaId) {
+  const area = DAILY_AREAS.find((item) => item.id === areaId);
+  return area ? area.label : areaId;
+}
+
+const ALL_APP_VIEWS = ['reception', 'triage', 'consultation', 'diagnostics', 'medicinas', 'records', 'admin'];
+
+export function viewsForJobTitle(jobTitle) {
+  const normalized = String(jobTitle ?? '').trim().toLowerCase();
+  if (!normalized) return null;
+  if (normalized === 'doctor / médico' || normalized === 'doctor' || normalized === 'médico' || normalized === 'medico') {
+    return ['consultation'];
+  }
+  if (normalized === 'enfermera / enfermero' || normalized === 'triaje') {
+    return ['triage'];
+  }
+  if (normalized === 'digitador / recepción' || normalized === 'recepción' || normalized === 'digitador') {
+    return ['reception'];
+  }
+  if (
+    normalized === 'radiólogo / radiología'
+    || normalized === 'ecografista / ecografía'
+    || normalized === 'laboratorio clínico'
+    || normalized === 'técnico/a de estudios'
+  ) {
+    return ['diagnostics'];
+  }
+  if (normalized === 'farmacéutico/a') {
+    return ['medicinas'];
+  }
+  if (normalized === 'administración') {
+    return ALL_APP_VIEWS;
+  }
+  return null;
+}
 
 export function normalizeDocument(value) {
   return String(value ?? '').replace(/\s+/g, '').toUpperCase();
@@ -218,12 +321,15 @@ export function validateProfileForm(fields) {
   const lastName = String(fields.lastName ?? '').trim();
   const job = String(fields.job ?? '').trim();
   const jobOther = String(fields.jobOther ?? '').trim();
+  const specialty = String(fields.specialty ?? '').trim();
 
   if (firstName.length < 2) errors.firstName = 'Ingresa tus nombres.';
   if (lastName.length < 2) errors.lastName = 'Ingresa tus apellidos.';
   if (!job) errors.job = 'Selecciona tu cargo.';
   else if (!JOB_TITLES.includes(job)) errors.job = 'Selecciona un cargo de la lista.';
   else if (job === 'Otro' && jobOther.length < 3) errors.jobOther = 'Escribe el nombre de tu cargo.';
+  if (!specialty) errors.specialty = 'Selecciona tu especialidad médica.';
+  else if (!MEDICAL_SPECIALTIES.has(specialty)) errors.specialty = 'Selecciona una especialidad válida.';
 
   return errors;
 }
@@ -258,6 +364,9 @@ function isWithin(value, min, max) {
 export function validateTriage(fields) {
   const errors = {};
   const reason = String(fields.reason ?? '').trim();
+  const doctorId = String(fields.doctorId ?? '').trim();
+
+  if (!doctorId) errors.doctorId = 'Debes seleccionar un doctor para asignar al paciente.';
   const temperature = Number(fields.temperature);
   const systolic = Number(fields.systolic);
   const diastolic = Number(fields.diastolic);
@@ -288,6 +397,10 @@ export function validateConsultation(fields) {
   }
   if (String(fields.plan ?? '').trim().length < 3) {
     errors.plan = 'Registra el plan indicado por el personal antes de cerrar.';
+  }
+  const diagnosisCode = String(fields.diagnosisCode ?? '').trim().toUpperCase();
+  if (diagnosisCode && !/^[A-Z][0-9]{2}(\.[0-9A-Z]{1,4})?$/.test(diagnosisCode)) {
+    errors.diagnosisCode = 'Código CIE-10 inválido (ej.: J06.9).';
   }
   return errors;
 }
@@ -433,7 +546,7 @@ export function validatePrescription(fields) {
   return errors;
 }
 
-export function createPrescription(encounter, fields, sequence, now = new Date()) {
+export function createPrescription(encounter, fields, sequence, now = new Date(), prescribedBy = null) {
   const errors = validatePrescription(fields);
   if (Object.keys(errors).length) throw new Error('Revisa los datos de la prescripción.');
   return {
@@ -447,11 +560,14 @@ export function createPrescription(encounter, fields, sequence, now = new Date()
     notes: String(fields.notes ?? '').trim(),
     status: 'active',
     prescribedAt: now.toISOString(),
+    prescribedBy,
     cancelledAt: null,
+    dispensedBy: null,
+    dispensedAt: null,
   };
 }
 
-export function cancelPrescription(prescription, now = new Date()) {
+export function cancelPrescription(prescription, cancelledBy = null, now = new Date()) {
   if (prescription.status !== 'active') {
     throw new Error('La prescripción ya está anulada.');
   }
@@ -459,6 +575,57 @@ export function cancelPrescription(prescription, now = new Date()) {
     ...prescription,
     status: 'cancelled',
     cancelledAt: now.toISOString(),
+    cancelledBy,
+  };
+}
+
+export function createDailyAssignment(state, fields, sequence, now = new Date()) {
+  const { userId, area } = fields;
+  if (!userId) throw new Error('Se requiere el usuario a asignar.');
+  if (!DAILY_AREAS.some((item) => item.id === area)) {
+    throw new Error('Selecciona un área válida.');
+  }
+  const assignedDate = now.toISOString().slice(0, 10);
+  const existing = state.dailyAssignments.find(
+    (a) => a.userId === userId && a.assignedDate === assignedDate,
+  );
+  if (existing) {
+    Object.assign(existing, { area, assignedBy: fields.assignedBy ?? null, assignedAt: now.toISOString() });
+    return existing;
+  }
+  const assignment = {
+    id: `ASA-${now.getFullYear()}-${String(sequence).padStart(3, '0')}`,
+    userId,
+    area,
+    assignedDate,
+    assignedBy: fields.assignedBy ?? null,
+    assignedAt: now.toISOString(),
+  };
+  state.dailyAssignments.push(assignment);
+  return assignment;
+}
+
+export function getDailyAssignmentForUser(state, userId) {
+  const today = new Date().toISOString().slice(0, 10);
+  return state.dailyAssignments.find(
+    (a) => a.userId === userId && a.assignedDate === today,
+  ) ?? null;
+}
+
+export function dispensePrescription(prescription, dispensedBy, now = new Date()) {
+  if (prescription.status !== 'active') {
+    throw new Error('Solo se pueden dispensar prescripciones activas.');
+  }
+  if (prescription.dispensedAt) {
+    throw new Error('Esta prescripción ya fue dispensada.');
+  }
+  if (!dispensedBy) {
+    throw new Error('Se requiere el personal de farmacia que dispensa.');
+  }
+  return {
+    ...prescription,
+    dispensedBy,
+    dispensedAt: now.toISOString(),
   };
 }
 
@@ -482,6 +649,26 @@ export function createEncounter(patientId, sequence, now = new Date()) {
   };
 }
 
+export function createConsultationEncounter(patientId, sequence, now = new Date()) {
+  return {
+    ...createEncounter(patientId, sequence, now),
+    status: 'consultation',
+  };
+}
+
+// El personal médico puede llevar una llegada a consulta sin registro de triaje
+// (urgencias o pacientes que regresan de estudios).
+export function skipTriage(encounter, now = new Date()) {
+  if (encounter.status !== 'triage') {
+    throw new Error('La atención no está pendiente de triaje.');
+  }
+  return {
+    ...encounter,
+    status: 'consultation',
+    updatedAt: now.toISOString(),
+  };
+}
+
 export function saveTriage(encounter, fields, now = new Date()) {
   if (encounter.status !== 'triage') throw new Error('La atención ya no está en la cola de triaje.');
   const errors = validateTriage(fields);
@@ -490,6 +677,8 @@ export function saveTriage(encounter, fields, now = new Date()) {
     ...encounter,
     status: 'consultation',
     triagedAt: now.toISOString(),
+    doctorId: fields.doctorId || null,
+    patientType: fields.patientType || null,
     triage: {
       reason: String(fields.reason).trim(),
       temperature: Number(fields.temperature),
@@ -509,6 +698,8 @@ export function saveConsultation(encounter, fields) {
     ...encounter,
     notes: String(fields.notes ?? '').trim(),
     plan: String(fields.plan ?? '').trim(),
+    diagnosisCode: String(fields.diagnosisCode ?? '').trim().toUpperCase(),
+    diagnosisName: String(fields.diagnosisName ?? '').trim(),
   };
 }
 
@@ -520,5 +711,75 @@ export function closeEncounter(encounter, fields, now = new Date()) {
     ...saveConsultation(encounter, fields),
     status: 'closed',
     closedAt: now.toISOString(),
+  };
+}
+
+// Especialidades médicas que mapean a la vista de Consulta
+export const MEDICAL_SPECIALTIES = new Set([
+  'medicina_general', 'medicina_familiar', 'medicina_interna',
+  'pediatria', 'geriatria', 'cardiologia', 'urologia',
+  'traumatologia', 'ginecologia', 'obstetricia', 'dermatologia',
+  'oftalmologia', 'otorrinolaringologia', 'neurologia',
+  'psiquiatria', 'endocrinologia', 'gastroenterologia',
+  'nefrologia', 'neumologia', 'reumatologia', 'alergologia',
+  'hematologia', 'oncologia', 'cirugia_general', 'cirugia_plastica',
+  'anestesiologia', 'medicina_intensiva', 'medicina_nuclear',
+  'radiologia', 'patologia', 'laboratorio_clinico', 'bacteriologia',
+  'banco_sangre', 'kinesiologia', 'terapia_ocupacional',
+  'fonoaudiologia', 'nutricion', 'psicologia', 'trabajo_social',
+  'enfermeria_general', 'enfermeria_emergencias', 'odontologia',
+  'ortodoncia', 'implantologia', 'periodoncia', 'endodoncia',
+  'cirugia_oral',
+]);
+
+// Áreas de soporte administrativo que mapean a Administración
+export const SUPPORT_AREAS = new Set([
+  'admin', 'archivo_medico', 'facturacion', 'mantenimiento',
+  'seguridad', 'limpieza', 'esterilizacion',
+]);
+
+export function viewForDailyArea(areaId) {
+  if (!areaId) return 'reception';
+  if (areaId === 'reception') return 'reception';
+  if (areaId === 'triage') return 'triage';
+  if (areaId === 'consultation') return 'consultation';
+  if (areaId === 'diagnostics') return 'diagnostics';
+  if (areaId === 'medicinas') return 'medicinas';
+  if (MEDICAL_SPECIALTIES.has(areaId)) return 'consultation';
+  if (SUPPORT_AREAS.has(areaId)) return 'admin';
+  return 'reception';
+}
+
+// Límites de cupo por doctor por día
+export const MAX_REGULAR_PATIENTS = 20;
+export const MAX_SPORADIC_PATIENTS = 2;
+
+export function validateDoctorQuota(doctor) {
+  const remainingRegular = MAX_REGULAR_PATIENTS - (doctor.patientRegular ?? 0);
+  const remainingSporadic = MAX_SPORADIC_PATIENTS - (doctor.patientSporadic ?? 0);
+  const canAcceptRegular = remainingRegular > 0;
+  const canAcceptSporadic = remainingSporadic > 0;
+  const isFull = !canAcceptRegular && !canAcceptSporadic;
+
+  return {
+    remainingRegular: Math.max(0, remainingRegular),
+    remainingSporadic: Math.max(0, remainingSporadic),
+    canAcceptRegular,
+    canAcceptSporadic,
+    isFull,
+    totalCapacity: MAX_REGULAR_PATIENTS + MAX_SPORADIC_PATIENTS,
+  };
+}
+
+export function doctorQuotaLabel(doctor) {
+  const quota = validateDoctorQuota(doctor);
+  const used = doctor.totalPatients ?? 0;
+  const remaining = quota.remainingRegular + quota.remainingSporadic;
+  return {
+    label: `${used} / ${quota.totalCapacity} pacientes`,
+    remaining,
+    isFull: quota.isFull,
+    remainingRegular: quota.remainingRegular,
+    remainingSporadic: quota.remainingSporadic,
   };
 }

@@ -4,8 +4,10 @@ import {
   advanceDiagnosticOrder,
   closeEncounter,
   createDiagnosticOrder,
+  createConsultationEncounter,
   createDemoState,
   createEncounter,
+  skipTriage,
   findOpenEncounter,
   recordDiagnosticResult,
   reviewDiagnosticOrder,
@@ -43,6 +45,24 @@ test('triage requires complete measurements and systolic pressure greater than d
   assert.ok(invalid.height);
 });
 
+test('a consultation can be opened directly, without triage, for returning or urgent patients', () => {
+  const encounter = createConsultationEncounter('PAC-DEMO-104', 7, new Date('2026-12-22T12:00:00Z'));
+  assert.equal(encounter.status, 'consultation');
+  assert.equal(encounter.triage, null);
+  assert.equal(encounter.triagedAt, null);
+  assert.equal(encounter.patientId, 'PAC-DEMO-104');
+});
+
+test('an arrival waiting for triage can move straight to consultation', () => {
+  const encounter = createEncounter('PAC-DEMO-205', 8, new Date('2026-12-22T12:00:00Z'));
+  const moved = skipTriage(encounter, new Date('2026-12-22T12:05:00Z'));
+  assert.equal(moved.status, 'consultation');
+  assert.equal(moved.triage, null);
+  assert.equal(moved.triagedAt, null);
+  assert.equal(encounter.status, 'triage');
+  assert.throws(() => skipTriage({ ...encounter, status: 'closed' }), /pendiente de triaje/);
+});
+
 test('an active encounter is reused instead of creating a second visit', () => {
   const state = createDemoState();
   const encounter = createEncounter('PAC-DEMO-104', 4, new Date('2026-12-22T12:00:00Z'));
@@ -54,6 +74,7 @@ test('triage enters the consultation queue and a completed consultation closes i
   const state = createDemoState();
   const encounter = createEncounter('PAC-DEMO-104', 4, new Date('2026-12-22T12:00:00Z'));
   const triaged = saveTriage(encounter, {
+    doctorId: 'DOC-DEMO-1',
     reason: 'Control ficticio',
     temperature: '36.5',
     systolic: '118',
@@ -136,23 +157,23 @@ test('imaging orders require scheduling before processing and reject skipped sta
 });
 
 test('profile form requires names and a cargo', () => {
-  const errors = validateProfileForm({ firstName: '', lastName: ' ', job: '' });
-  assert.deepEqual(Object.keys(errors), ['firstName', 'lastName', 'job']);
+  const errors = validateProfileForm({ firstName: '', lastName: ' ', job: '', specialty: '' });
+  assert.deepEqual(Object.keys(errors), ['firstName', 'lastName', 'job', 'specialty']);
   assert.equal(errors.firstName, 'Ingresa tus nombres.');
   assert.equal(errors.job, 'Selecciona tu cargo.');
 });
 
 test('profile form accepts listed cargos and trims free-text cargo', () => {
   assert.deepEqual(
-    validateProfileForm({ firstName: '  Alexander ', lastName: 'Camilo Aguilar Sanchez', job: 'Doctor / Médico' }),
+    validateProfileForm({ firstName: '  Alexander ', lastName: 'Camilo Aguilar Sanchez', job: 'Doctor / Médico', specialty: 'medicina_general' }),
     {},
   );
   assert.deepEqual(
-    validateProfileForm({ firstName: 'Ana', lastName: 'Pérez', job: 'Otro', jobOther: 'Investigación' }),
+    validateProfileForm({ firstName: 'Ana', lastName: 'Pérez', job: 'Otro', jobOther: 'Investigación', specialty: 'medicina_general' }),
     {},
   );
   assert.deepEqual(
-    validateProfileForm({ firstName: 'Ana', lastName: 'Pérez', job: 'Otro', jobOther: '  ' }),
+    validateProfileForm({ firstName: 'Ana', lastName: 'Pérez', job: 'Otro', jobOther: '  ', specialty: 'medicina_general' }),
     { jobOther: 'Escribe el nombre de tu cargo.' },
   );
   assert.equal(resolveJobTitle({ job: 'Otro', jobOther: '  Investigación  ' }), 'Investigación');

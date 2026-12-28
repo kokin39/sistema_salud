@@ -137,3 +137,22 @@ test('diagnostic repository uses the guarded lifecycle RPCs', async () => {
     p_priority: 'routine',
   });
 });
+
+test('direct consultation entry uses the guarded RPCs', async () => {
+  const calls = [];
+  const repository = createSupabaseRepository({
+    rpc: async (name, args) => {
+      calls.push({ name, args });
+      return { data: name === 'open_consultation' ? 'encounter-9' : null, error: null };
+    },
+  });
+
+  const encounterId = await repository.openConsultation('patient-1');
+  await repository.skipTriage('encounter-9');
+
+  assert.equal(encounterId, 'encounter-9');
+  assert.deepEqual(calls, [
+    { name: 'open_consultation', args: { p_patient_id: 'patient-1' } },
+    { name: 'skip_triage', args: { p_encounter_id: 'encounter-9' } },
+  ]);
+});

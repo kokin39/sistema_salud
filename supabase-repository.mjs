@@ -5,6 +5,7 @@ const ENCOUNTER_SELECT = `
   arrived_at,
   triaged_at,
   closed_at,
+  created_by,
   triage:triage_records (
     reason,
     temperature_c,
@@ -13,11 +14,15 @@ const ENCOUNTER_SELECT = `
     pulse_bpm,
     oxygen_saturation_pct,
     weight_kg,
-    height_cm
+    height_cm,
+    recorded_by
   ),
   consultation:consultation_records (
     notes,
-    plan
+    plan,
+    diagnosis_code,
+    diagnosis_name,
+    doctor_id
   )
 `;
 
@@ -47,6 +52,9 @@ export function mapEncounter(row) {
     arrivedAt: row.arrived_at,
     triagedAt: row.triaged_at,
     closedAt: row.closed_at,
+    createdBy: row.created_by ?? null,
+    doctorId: row.doctor_id ?? consultation?.doctor_id ?? null,
+    patientType: row.patient_type ?? null,
     triage: triage ? {
       reason: triage.reason,
       temperature: Number(triage.temperature_c),
@@ -56,9 +64,12 @@ export function mapEncounter(row) {
       oxygen: triage.oxygen_saturation_pct,
       weight: Number(triage.weight_kg),
       height: Number(triage.height_cm),
+      recordedBy: triage.recorded_by ?? null,
     } : null,
     notes: consultation?.notes ?? '',
     plan: consultation?.plan ?? '',
+    diagnosisCode: consultation?.diagnosis_code ?? '',
+    diagnosisName: consultation?.diagnosis_name ?? '',
   };
 }
 
@@ -99,8 +110,24 @@ export function mapPrescription(row) {
     notes: row.notes ?? '',
     status: row.status,
     prescribedAt: row.prescribed_at,
+    prescribedBy: row.prescribed_by ?? null,
     cancelledAt: row.cancelled_at ?? null,
+    cancelledBy: row.cancelled_by ?? null,
+    dispensedBy: row.dispensed_by ?? null,
+    dispensedAt: row.dispensed_at ?? null,
   };
+}
+
+// Trae todas las filas paginando de a 1000 (PostgREST corta respuestas grandes).
+async function fetchAllPages(buildQuery) {
+  const pageSize = 1000;
+  const rows = [];
+  for (let from = 0; ; from += pageSize) {
+    const { data, error } = await buildQuery().range(from, from + pageSize - 1);
+    if (error) throw error;
+    rows.push(...(data ?? []));
+    if (!data || data.length < pageSize) return rows;
+  }
 }
 
 export function createSupabaseRepository(client) {
@@ -108,43 +135,95 @@ export function createSupabaseRepository(client) {
     async getProfile(userId) {
       const { data, error } = await client
         .from('staff_profiles')
-        .select('user_id, full_name, app_role')
+        .select('user_id, full_name, app_role, job_title, specialty, photo_url')
         .eq('user_id', userId)
         .single();
       if (error) throw error;
       return data;
     },
 
+    async getStaffDirectory() {
+      const { data, error } = await client
+        .from('staff_profiles')
+        .select('user_id, full_name');
+      if (error || !Array.isArray(data)) return {};
+      const directory = {};
+      for (const row of data) {
+        if (row?.user_id && row?.full_name) directory[row.user_id] = row.full_name;
+      }
+      return directory;
+    },
+
+    async getStaffWithDailyAssignments() {
+      const today = new Date().toISOString().slice(0, 10);
+      const [staffResult, assignmentsResult] = await Promise.all([
+        client.from('staff_profiles').select('user_id, full_name, app_role').order('full_name'),
+        client.from('daily_staff_assignments').select('user_id, area').eq('assigned_date', today),
+      ]);
+      if (staffResult.error) throw staffResult.error;
+      if (assignmentsResult.error) throw assignmentsResult.error;
+
+      const assignmentMap = {};
+      for (const a of (assignmentsResult.data ?? [])) {
+        assignmentMap[a.user_id] = a.area;
+      }
+
+      return (staffResult.data ?? []).map((row) => ({
+        userId: row.user_id,
+        fullName: row.full_name,
+        appRole: row.app_role,
+        dailyArea: assignmentMap[row.user_id] ?? null,
+      }));
+    },
+
+    async updateStaffName(userId, fullName) {
+      const trimmed = String(fullName ?? '').trim();
+      if (!userId || !trimmed) return;
+      const { error } = await client.rpc('update_own_staff_name', {
+        p_full_name: trimmed,
+      });
+      if (error) throw error;
+    },
+
+    async updateOwnProfile(userId, fields) {
+      if (!userId) return;
+      const { error } = await client
+        .from('staff_profiles')
+        .update({
+          full_name: fields.fullName ?? undefined,
+          job_title: fields.jobTitle ?? undefined,
+          specialty: fields.specialty ?? undefined,
+          photo_url: fields.photoUrl ?? undefined,
+        })
+        .eq('user_id', userId);
+      if (error) throw error;
+    },
+
     async getWorkspace() {
-      const [patientsResult, encountersResult, diagnosticOrdersResult, prescriptionsResult] = await Promise.all([
-        client
+      const [patientRows, encounterRows, diagnosticOrderRows, prescriptionRows] = await Promise.all([
+        fetchAllPages(() => client
           .from('patients')
           .select('id, document_number, full_name, birth_date, sex, phone')
-          .order('full_name'),
-        client
+          .order('full_name')),
+        fetchAllPages(() => client
           .from('encounters')
           .select(ENCOUNTER_SELECT)
-          .order('arrived_at'),
-        client
+          .order('arrived_at')),
+        fetchAllPages(() => client
           .from('diagnostic_orders')
           .select('id, encounter_id, category, study_code, study_name, indication, priority, status, ordered_by, ordered_at, collected_at, scheduled_at, started_at, result_summary, result_details, result_image, resulted_at, result_entered_by, reviewed_at, reviewed_by, updated_at')
-          .order('ordered_at', { ascending: false }),
-        client
+          .order('ordered_at', { ascending: false })),
+        fetchAllPages(() => client
           .from('prescriptions')
-          .select('id, encounter_id, medication, dose, frequency, duration, notes, status, prescribed_by, prescribed_at, cancelled_at, cancelled_by, updated_at')
-          .order('prescribed_at', { ascending: false }),
+          .select('id, encounter_id, medication, dose, frequency, duration, notes, status, prescribed_by, prescribed_at, cancelled_at, cancelled_by, dispensed_by, dispensed_at, updated_at')
+          .order('prescribed_at', { ascending: false })),
       ]);
 
-      if (patientsResult.error) throw patientsResult.error;
-      if (encountersResult.error) throw encountersResult.error;
-      if (diagnosticOrdersResult.error) throw diagnosticOrdersResult.error;
-      if (prescriptionsResult.error) throw prescriptionsResult.error;
-
       return {
-        patients: patientsResult.data.map(mapPatient),
-        encounters: encountersResult.data.map(mapEncounter),
-        diagnosticOrders: diagnosticOrdersResult.data.map(mapDiagnosticOrder),
-        prescriptions: prescriptionsResult.data.map(mapPrescription),
+        patients: patientRows.map(mapPatient),
+        encounters: encounterRows.map(mapEncounter),
+        diagnosticOrders: diagnosticOrderRows.map(mapDiagnosticOrder),
+        prescriptions: prescriptionRows.map(mapPrescription),
       };
     },
 
@@ -174,6 +253,23 @@ export function createSupabaseRepository(client) {
       return data.id;
     },
 
+    // Abre una consulta directamente, sin pasar por recepción ni triaje
+    // (pacientes que regresan de estudios o ingresos de urgencia).
+    async openConsultation(patientId) {
+      const { data, error } = await client.rpc('open_consultation', {
+        p_patient_id: patientId,
+      });
+      if (error) throw error;
+      return data;
+    },
+
+    async skipTriage(encounterId) {
+      const { error } = await client.rpc('skip_triage', {
+        p_encounter_id: encounterId,
+      });
+      if (error) throw error;
+    },
+
     async recordTriage(encounterId, triage) {
       const { error } = await client.rpc('record_triage', {
         p_encounter_id: encounterId,
@@ -187,6 +283,18 @@ export function createSupabaseRepository(client) {
         p_height_cm: Number(triage.height),
       });
       if (error) throw error;
+
+      // Asignar doctor y tipo de paciente al encuentro
+      if (triage.doctorId || triage.patientType) {
+        const { error: updateError } = await client
+          .from('encounters')
+          .update({
+            doctor_id: triage.doctorId || null,
+            patient_type: triage.patientType || null,
+          })
+          .eq('id', encounterId);
+        if (updateError) throw updateError;
+      }
     },
 
     async saveConsultation(encounterId, fields) {
@@ -194,6 +302,8 @@ export function createSupabaseRepository(client) {
         p_encounter_id: encounterId,
         p_notes: String(fields.notes ?? '').trim(),
         p_plan: String(fields.plan ?? '').trim(),
+        p_diagnosis_code: String(fields.diagnosisCode ?? '').trim().toUpperCase() || null,
+        p_diagnosis_name: String(fields.diagnosisName ?? '').trim() || null,
       });
       if (error) throw error;
     },
@@ -260,6 +370,99 @@ export function createSupabaseRepository(client) {
         p_prescription_id: prescriptionId,
       });
       if (error) throw error;
+    },
+
+    async getDailyAssignment(userId) {
+      const today = new Date().toISOString().slice(0, 10);
+      const { data, error } = await client
+        .from('daily_staff_assignments')
+        .select('id, user_id, area, assigned_date, assigned_by, created_at')
+        .eq('user_id', userId)
+        .eq('assigned_date', today)
+        .maybeSingle();
+      if (error) throw error;
+      return data ?? null;
+    },
+
+    async assignDailyArea(userId, area) {
+      const { data, error } = await client.rpc('assign_daily_area', {
+        p_user_id: userId,
+        p_area: area,
+      });
+      if (error) throw error;
+      return data;
+    },
+
+    async dispensePrescription(prescriptionId) {
+      const { error } = await client.rpc('dispense_prescription', {
+        p_prescription_id: prescriptionId,
+      });
+      if (error) throw error;
+    },
+
+    async setOwnDailyArea(area) {
+      const { data, error } = await client.rpc('set_own_daily_area', {
+        p_area: area,
+      });
+      if (error) throw error;
+      return data;
+    },
+
+    async getDoctorsWithQuota() {
+      const today = new Date().toISOString().slice(0, 10);
+      const [staffResult, assignmentsResult, encountersResult] = await Promise.all([
+        client.from('staff_profiles').select('user_id, full_name, app_role, specialty').order('full_name'),
+        client.from('daily_staff_assignments').select('user_id, area').eq('assigned_date', today),
+        client.from('encounters').select('id, doctor_id, patient_type, status, arrived_at').gte('arrived_at', today + 'T00:00:00-05:00'),
+      ]);
+      if (staffResult.error) throw staffResult.error;
+      if (assignmentsResult.error) throw assignmentsResult.error;
+      if (encountersResult.error) throw encountersResult.error;
+
+      const assignmentMap = {};
+      for (const a of (assignmentsResult.data ?? [])) {
+        assignmentMap[a.user_id] = a.area;
+      }
+
+      const quotaMap = {};
+      for (const e of (encountersResult.data ?? [])) {
+        if (!e.doctor_id) continue;
+        const pt = e.patient_type ?? 'regular';
+        if (!quotaMap[e.doctor_id]) quotaMap[e.doctor_id] = { regular: 0, sporadic: 0 };
+        if (pt === 'sporadic') quotaMap[e.doctor_id].sporadic += 1;
+        else quotaMap[e.doctor_id].regular += 1;
+      }
+
+      const doctors = [];
+      for (const row of (staffResult.data ?? [])) {
+        if (row.app_role !== 'doctor' && row.app_role !== 'admin') continue;
+        const quota = quotaMap[row.user_id] ?? { regular: 0, sporadic: 0 };
+        doctors.push({
+          userId: row.user_id,
+          fullName: row.full_name,
+          appRole: row.app_role,
+          dailyArea: assignmentMap[row.user_id] ?? null,
+          specialty: row.specialty ?? null,
+          patientRegular: quota.regular,
+          patientSporadic: quota.sporadic,
+          totalPatients: quota.regular + quota.sporadic,
+        });
+      }
+      return doctors;
+    },
+
+    async countDoctorPatientsToday(doctorId) {
+      const today = new Date().toISOString().slice(0, 10);
+      const { data, error } = await client.rpc('count_doctor_patients_today', {
+        p_doctor_id: doctorId,
+      });
+      if (error) throw error;
+      const result = { regular: 0, sporadic: 0 };
+      for (const row of (data ?? [])) {
+        if (row.patient_type === 'sporadic') result.sporadic = Number(row.patient_count);
+        else result.regular = Number(row.patient_count);
+      }
+      return result;
     },
   };
 }

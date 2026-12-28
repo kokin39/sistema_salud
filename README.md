@@ -22,7 +22,7 @@ npm run build
 
 ## Conectar un proyecto Supabase de desarrollo
 
-1. Crea un proyecto Supabase separado para pruebas. **Opción rápida:** en su SQL Editor pega y ejecuta una sola vez `supabase/setup-complete.sql` (archivo generado que concatena las 4 migraciones + seed, y es re-ejecutable: si algo ya existe se omite o se reemplaza sin error). **Opción manual:** ejecuta en este orden `supabase/migrations/20261222133000_initial_clinic_schema.sql`, `supabase/migrations/20261222143000_diagnostic_orders.sql`, `supabase/migrations/20261222190000_result_image.sql`, `supabase/migrations/20261222210000_prescriptions.sql` y `supabase/seed.sql`. Las migraciones agregan el esquema/RLS; el seed solo inserta ejemplos ficticios. Copia siempre el contenido completo del archivo: si el script llega corto al editor, Postgres responde «unterminated dollar-quoted string» y no se aplica nada. Después de modificar una migración, regenera el script único con: `cat supabase/migrations/*.sql supabase/seed.sql > supabase/setup-complete.sql` (previo al header).
+1. Crea un proyecto Supabase separado para pruebas. **Opción rápida:** en su SQL Editor pega y ejecuta una sola vez `supabase/setup-complete.sql` (archivo generado que concatena las 5 migraciones + seed, y es re-ejecutable: si algo ya existe se omite o se reemplaza sin error). **Opción manual:** ejecuta en este orden `supabase/migrations/20261222133000_initial_clinic_schema.sql`, `supabase/migrations/20261222143000_diagnostic_orders.sql`, `supabase/migrations/20261222190000_result_image.sql`, `supabase/migrations/20261222210000_prescriptions.sql`, `supabase/migrations/20261224120000_direct_consultation.sql` y `supabase/seed.sql`. Las migraciones agregan el esquema/RLS; el seed solo inserta ejemplos ficticios. Copia siempre el contenido completo del archivo: si el script llega corto al editor, Postgres responde «unterminated dollar-quoted string» y no se aplica nada. Después de modificar una migración, regenera el script único con: `cat supabase/migrations/*.sql supabase/seed.sql > supabase/setup-complete.sql` (previo al header).
 2. Desactiva los registros públicos en Authentication. Invita cuentas de prueba desde el panel de Supabase; el trigger crea cada perfil con rol `pending`.
 3. En SQL Editor, asigna el primer rol administrador a la cuenta de prueba que invitaste:
 
@@ -38,6 +38,14 @@ npm run build
 4. Ejecuta `cp .env.example .env.local`, completa la URL del proyecto y su clave pública `publishable` (o la antigua `anon`) en `.env.local`. **Nunca pongas una clave `service_role` o secreta en el navegador.** Reinicia `npm run dev` después de editar el archivo.
 
 Con la configuración presente, la app muestra login y usa Supabase Auth, PostgreSQL, funciones RPC y RLS. Las sesiones de autenticación viven en `sessionStorage`; los registros se leen y escriben en la base según el rol. Recepción registra pacientes y llegadas, triaje captura mediciones, el médico consulta historial y solicita estudios, y el personal `diagnostics` actualiza su estado e ingresa resultados para revisión médica.
+
+## Consulta: cola y búsqueda de pacientes
+
+- La columna izquierda de **Consulta** muestra la cola de pacientes con triaje completado y, debajo, un buscador por nombre o DNI que abarca **todas las fichas registradas**, no solo la cola.
+- Con el buscador vacío se listan los pacientes que regresan de estudios con resultados listos para revisión. Al escribir, cada coincidencia indica su estado y ofrece la acción disponible: abrir la consulta en curso, atender sin triaje (si sigue pendiente de triaje, previa confirmación) o ingresar el paciente directamente a consulta.
+- El ingreso directo abre una atención en estado de consulta sin mediciones de triaje; sirve para urgencias que el médico decide atender de inmediato y para pacientes que vuelven de estudios sin pasar otra vez por triaje. La pantalla de consulta lo indica con «Ingreso directo · sin triaje» y el resumen de triaje aparece vacío.
+- Si el paciente tiene resultados pendientes de revisión, al ingresarlo se abre la pantalla **Resultados de estudios** y se muestra un aviso en la consulta. Allí el médico revisa el informe y usa «Marcar revisado por el médico». La aplicación no interpreta ni valida los resultados.
+- En Supabase, estas acciones usan las funciones `open_consultation` y `skip_triage` de la migración `20261224120000_direct_consultation.sql`, disponibles solo para los roles `doctor` y `admin`.
 
 ## Estudios de laboratorio e imágenes
 
