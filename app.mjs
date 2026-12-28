@@ -2405,10 +2405,11 @@ function renderAdminPanel() {
             </select>
           </div>
           <div class="field">
-            <label>Día de la semana</label>
-            <select class="text-input" name="weekday">
-              ${Object.entries(WEEKDAY_LABELS).map(([value, label]) => `<option value="${value}">${escapeHtml(label)}</option>`).join('')}
-            </select>
+            <label>Días de la semana en que atiende</label>
+            <div class="weekday-days">
+              ${Object.entries(WEEKDAY_LABELS).map(([value, label]) => `<label class="weekday-chip"><input type="checkbox" name="weekdayDays" value="${value}"${Number(value) === (state.scheduleWeekStart || 4) ? ' checked' : ''}> ${escapeHtml(label.slice(0, 3))}</label>`).join('')}
+            </div>
+            <span class="field-hint">Tilda los días que quieras; no hay días obligatorios ni un único inicio de semana.</span>
           </div>
           <div class="field">
             <label>Turno</label>
@@ -2424,14 +2425,6 @@ function renderAdminPanel() {
             <label>Hasta</label>
             <input class="text-input" name="endTime" type="time" value="${SHIFT_DEFAULT_TIMES.manana.end}" required>
           </div>
-          <div class="field">
-            <label>Repetir horario</label>
-            <select class="text-input" name="repeatScope">
-              <option value="single">Solo este día</option>
-              <option value="weekdays">${escapeHtml(WEEKDAY_LABELS[state.scheduleWeekStart || 4])} a ${escapeHtml(WEEKDAY_LABELS[consecutiveWeekdays(state.scheduleWeekStart || 4, 5)[4]])}</option>
-              <option value="all">Toda la semana (lun a dom)</option>
-            </select>
-          </div>
         </div>
         <div class="form-actions"><button class="button button-secondary" type="submit">Guardar en plantilla</button></div>
       </form>
@@ -2444,7 +2437,7 @@ function renderAdminPanel() {
           </li>`;
         }).join('')}</ul>` : '<p class="empty-inline">Sin plantilla semanal cargada.</p>'}
       <div class="form-actions">
-        <button class="button button-primary" type="button" data-action="apply-weekly-templates"${(state.weeklySchedules ?? []).length ? '' : ' disabled'}>Generar cronograma: ${escapeHtml(formatAppointmentDay(weekStartDate))} → ${escapeHtml(formatAppointmentDay(weekEndDate))}</button>
+        <button class="button button-primary" type="button" data-action="apply-weekly-templates">Generar cronograma: ${escapeHtml(formatAppointmentDay(weekStartDate))} → ${escapeHtml(formatAppointmentDay(weekEndDate))}</button>
       </div>
     </section>`;
 }
@@ -3241,9 +3234,38 @@ root.addEventListener('click', async (event) => {
     return;
   }
   if (action === 'apply-weekly-templates') {
-    const templates = state.weeklySchedules ?? [];
+    // Los días tildados en el formulario mandan: se guardan como plantilla y
+    // el cronograma se genera solo para esos días del doctor elegido.
+    let templates = state.weeklySchedules ?? [];
+    const weeklyForm = document.querySelector('#weekly-schedule-form');
+    if (weeklyForm) {
+      const formFields = Object.fromEntries(new FormData(weeklyForm));
+      const formDoctorId = String(formFields.doctorId ?? '');
+      const formShift = String(formFields.shift ?? '');
+      const formStart = String(formFields.startTime ?? '').slice(0, 5);
+      const formEnd = String(formFields.endTime ?? '').slice(0, 5);
+      const formDays = [...weeklyForm.querySelectorAll('input[name="weekdayDays"]:checked')]
+        .map((input) => Number(input.value)).filter(Boolean).sort((a, b) => a - b);
+      if (formDoctorId && formShift && formStart && formEnd && formEnd > formStart && formDays.length) {
+        templates = formDays.map((weekday) => ({
+          doctorId: formDoctorId, weekday, shift: formShift, startTime: formStart, endTime: formEnd,
+        }));
+        if (state.mode === 'supabase') {
+          for (const template of templates) await repository.upsertWeeklySchedule(template);
+        } else {
+          state.weeklySchedules = [
+            ...(state.weeklySchedules ?? []).filter(
+              (item) => !(item.doctorId === formDoctorId && formDays.includes(item.weekday)),
+            ),
+            ...templates.map((template) => ({
+              id: `demo-weekly-${template.doctorId}-${template.weekday}`, ...template,
+            })),
+          ];
+        }
+      }
+    }
     if (!templates.length) {
-      state.toast = 'Carga primero la plantilla semanal.';
+      state.toast = 'Elige al menos un día en la plantilla semanal.';
       renderShell();
       return;
     }
@@ -3273,7 +3295,7 @@ root.addEventListener('click', async (event) => {
         }
       }
       if (state.mode === 'supabase') await refreshRemoteWorkspace();
-      state.toast = `Cronograma generado: ${created} día(s) asignados en los próximos 7 días.`;
+      state.toast = `Cronograma generado: ${created} día(s) asignados en la ventana laboral.`;
     } catch (error) {
       showActionError(null, error);
     }
@@ -4162,21 +4184,21 @@ root.addEventListener('submit', async (event) => {
   if (form.id === 'weekly-schedule-form') {
     const fields = Object.fromEntries(new FormData(form));
     const doctorId = String(fields.doctorId ?? '');
-    const weekday = Number(fields.weekday);
     const shift = String(fields.shift ?? '');
     const startTime = String(fields.startTime ?? '').slice(0, 5);
     const endTime = String(fields.endTime ?? '').slice(0, 5);
+    const targetWeekdays = [...form.querySelectorAll('input[name="weekdayDays"]:checked')]
+      .map((input) => Number(input.value)).filter(Boolean).sort((a, b) => a - b);
     if (!doctorId || !shift || !startTime || !endTime || endTime <= startTime) {
       state.toast = 'Revisa la plantilla: la hora de fin debe ser mayor que la de inicio.';
       renderShell();
       return;
     }
-    const repeatScope = String(fields.repeatScope ?? 'single');
-    const targetWeekdays = repeatScope === 'all'
-      ? [1, 2, 3, 4, 5, 6, 7]
-      : repeatScope === 'weekdays'
-        ? consecutiveWeekdays(state.scheduleWeekStart || 4, 5)
-        : [weekday];
+    if (!targetWeekdays.length) {
+      state.toast = 'Selecciona al menos un día de la semana.';
+      renderShell();
+      return;
+    }
     try {
       if (state.mode === 'supabase') {
         for (const targetWeekday of targetWeekdays) {
@@ -4194,8 +4216,8 @@ root.addEventListener('submit', async (event) => {
         ];
       }
       state.toast = targetWeekdays.length > 1
-        ? `Plantilla guardada en ${targetWeekdays.length} días: ${shiftLabel(shift)} ${startTime}–${endTime}.`
-        : `Plantilla guardada: ${WEEKDAY_LABELS[weekday]} ${shiftLabel(shift)} ${startTime}–${endTime}.`;
+        ? `Plantilla guardada en ${targetWeekdays.length} días (${targetWeekdays.map((day) => WEEKDAY_LABELS[day]).join(', ')}): ${shiftLabel(shift)} ${startTime}–${endTime}.`
+        : `Plantilla guardada: ${WEEKDAY_LABELS[targetWeekdays[0]]} ${shiftLabel(shift)} ${startTime}–${endTime}.`;
     } catch (error) {
       showActionError(form, error);
     }

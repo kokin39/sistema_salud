@@ -693,6 +693,10 @@ body:has(.study-image-screen[data-maximized="true"]) { overflow: hidden; }
 }
 
 .schedule-pill { background: #dcecef; color: #0d5563; margin-right: 6px; white-space: nowrap; }
+.weekday-days { display: flex; flex-wrap: wrap; gap: 8px; }
+.weekday-chip { display: inline-flex; align-items: center; gap: 6px; padding: 7px 11px; border: 1px solid var(--control); border-radius: 999px; font-size: 13px; font-weight: 500; cursor: pointer; transition: background-color .16s ease, border-color .16s ease, color .16s ease; }
+.weekday-chip:has(input:checked) { background: var(--accent); border-color: var(--accent); color: #fff; }
+.weekday-chip input { accent-color: var(--accent); }
 
 .doctor-full {
   font-size: 0.75rem;
