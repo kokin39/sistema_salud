@@ -2555,7 +2555,6 @@ function renderTurnos() {
   if (!MEDICAL_SPECIALTIES.has(state.appointmentSpecialty)) {
     state.appointmentSpecialty = specialtyOptions.some((area) => area.id === 'pediatria') ? 'pediatria' : specialtyOptions[0]?.id;
   }
-  const days = Array.from({ length: 7 }, (_, index) => addDaysIso(today, index));
   if (!state.appointmentDate || state.appointmentDate < today) state.appointmentDate = today;
   const selectedDate = state.appointmentDate;
   const canBook = state.mode !== 'supabase' || ['reception', 'admin'].includes(state.profile?.app_role);
@@ -2633,15 +2632,6 @@ function renderTurnos() {
           <select class="text-input" id="appointment-specialty">
             ${specialtyOptions.map((area) => `<option value="${escapeHtml(area.id)}"${area.id === state.appointmentSpecialty ? ' selected' : ''}>${escapeHtml(area.label)}</option>`).join('')}
           </select>
-        </div>
-        <p class="list-caption">Día del turno (cupos de la especialidad)</p>
-        <div class="appointment-days">
-          ${days.map((date) => {
-            const available = totalAvailable(date);
-            return `<button class="button ${date === selectedDate ? 'button-primary' : 'button-secondary'} appointment-day" type="button" data-action="select-appointment-date" data-date="${date}" aria-pressed="${date === selectedDate}">
-              <span>${escapeHtml(formatAppointmentDay(date))}</span><small>${available > 0 ? `${available} cupos` : 'Sin cupos'}</small>
-            </button>`;
-          }).join('')}
         </div>
         <div class="appointment-calendar">
           <div class="calendar-head">
